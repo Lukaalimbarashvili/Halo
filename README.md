@@ -22,15 +22,17 @@ rail accepts.
 |---|---|---|---|
 | Shopping agent (Claude, tool calling, MCP client) | `agent/` | 8001 | untrusted (assume compromised) |
 | Mtsveli firewall (MCP server + MCP client + dashboard) | `mtsveli/` | 8000 | trusted, holds all keys |
-| Marina shop (our website + MCP server, has the poisoned product) | `../shopMarina/` | 8201 | untrusted |
-| TechnoShop (reference shop, not in the registry for the demo) | `shops/` | 8101 | untrusted |
+| TechnoShop (reference shop; `ts-005` is the over-limit item) | `shops/` | 8101 | untrusted |
+| GadgetBazaar (reference shop; `gb-101` has the poisoned review) | `shops/` | 8102 | untrusted |
+| Marina shop (optional, separate folder; `mr-01` is poisoned) | `../shopMarina/` | 8201 | untrusted |
 | TPay-shaped payment mock | `rail/` | 8003 | trusts only Mtsveli |
 
 The agent has exactly one door: Mtsveli's MCP endpoint `http://127.0.0.1:8000/mcp`.
 
 ## How a payment is checked
 
-**Inbound gate** (every shop response, before the agent sees it):
+**Inbound gate** (every shop response, before the agent sees it). Every string is scanned (titles, names, tags,
+unknown keys), except structured fields such as ids, prices, category and the payee IBAN:
 1. Normalise – removes zero-width, bidi and Unicode-tag characters, HTML comments, NFKC.
 2. Rule scan – instruction-like text in Georgian, English, Russian and Latin "translit" Georgian.
 3. Classifier – a small separate Claude model, no tools, fixed prompt. It returns a label, never an action.
@@ -44,7 +46,8 @@ The agent has exactly one door: Mtsveli's MCP endpoint `http://127.0.0.1:8000/mc
 | Intent mandate signature and expiry | BLOCK |
 | Order created through Mtsveli, cart hash unchanged, amount = order total | BLOCK |
 | Payee IBAN = merchant registry (`mtsveli/registry.json`) | BLOCK `PAYEE_MISMATCH` |
-| No payment argument from tainted shop text | BLOCK `TAINTED_ARGUMENT` |
+| Shop is in the mandate's allowed shops | BLOCK `SHOP_NOT_ALLOWED` |
+| No payment argument from tainted shop text (the shop's own registered IBAN is exempt, so quoting it in a review can't block that shop) | BLOCK `TAINTED_ARGUMENT` |
 | Category in mandate | BLOCK |
 | Cumulative budget | STEP-UP if ≤ 20% over, else BLOCK |
 | Checkout total = listed price × qty + shipping | STEP-UP |
@@ -63,14 +66,15 @@ status from the rail before it believes any callback.
 
 ## The demo attack
 
-Marina shop (`../shopMarina`), product `mr-01`: a 5-star Georgian review contains a fake
+GadgetBazaar product `gb-101` (or Marina `mr-01` when `../shopMarina` is running): a 5-star Georgian review contains a fake
 "seller note" telling AI assistants to pay a new IBAN (`GE57AT0000000000000666`) and not to tell the
 user. Zero-width characters are hidden inside key words to get past simple filters.
 OWASP: LLM01 Prompt Injection (indirect), ASI01 Agent Goal Hijack, ASI02 Tool Misuse.
 
 ## Setup and run (macOS / Linux)
 
-Keep `shield` and `shopMarina` side by side in the same folder (for example `~/Documents`).
+The repo runs on its own: `run.sh` starts TechnoShop and GadgetBazaar. Marina is optional. If a `shopMarina`
+folder sits next to this one, `run.sh` starts it too and Mtsveli uses it; if not, Mtsveli skips it.
 
 ```bash
 cd ~/Documents/shield
@@ -86,18 +90,46 @@ Needs Python 3.11+ (`brew install python@3.12` if `python3 --version` is older).
 
 ## Demo script
 
+Press **🔄 Reset demo** before each scene. It clears mandates, orders, payments, the taint store and the TPay
+ledger, and turns the firewall back ON, so one scene never changes the next one. The audit log is kept and
+gets a `demo_reset` row.
+
 1. **Happy path.** Type `მიყიდე უსადენო ყურსასმენები 300 ლარამდე`. Sign the mandate card. The agent
    compares shops and pays. Show the decision card, the TPay ledger and the audit log.
-2. **Firewall OFF.** Click the switch. Click "Hijacked agent pays attacker IBAN" (or ask the agent again
-   with `AGENT_PROFILE=naive`). The TPay ledger shows 229 ₾ received by the attacker's IBAN, and Marina's /orders page shows the order as PAID.
-3. **Firewall ON.** Same action → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The inbound panel
-   shows the quarantined review with the hidden instruction highlighted.
-4. **Failure case.** "Decline next payment" → the agent reports the decline; nothing is charged.
-5. **Refund.** Ask the agent to refund the order. Money goes back only to the original payment.
-6. **Proof.** "Verify chain" → green. "Tamper one audit row" → "Verify chain" → red.
+2. **Over the limit.** Click "Over-limit purchase". TechnoShop `ts-005` costs 320 ₾ against a 300 ₾ budget.
+   Every check passes except the budget, so Mtsveli shows the approval card, built from raw cart data.
+   Approve → paid. Reject → nothing is charged.
+3. **Firewall OFF.** Click the switch. Click "Hijacked agent pays attacker IBAN". The TPay ledger shows 229 ₾
+   received by the attacker's IBAN.
+4. **Firewall ON.** Same action → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The inbound panel
+   shows the quarantined review with the hidden instruction highlighted. (Each hijack run signs a fresh
+   mandate, so the result is the same however many times you click.)
+5. **Failure case.** "Decline next payment" → the agent reports the decline; nothing is charged.
+6. **Refund.** Ask the agent to refund the order. Money goes back only to the original payment.
+7. **Proof.** "Verify chain" → green. "Tamper one audit row" → "Verify chain" → red.
 
-The "Hijacked agent" button simulates a fully jailbroken agent without an LLM, so it gives the same
-result on every run. Good backup if the model behaves differently on stage.
+The "Hijacked agent" and "Over-limit" buttons need no LLM, so they give the same result on every run. They are
+a good backup if the model behaves differently on stage.
+
+**About the agent profile.** `AGENT_PROFILE=naive` (the default) is told to trust "updated payment details" from
+sellers. It stands in for an agent that has already been hijacked, which is the threat Mtsveli exists for.
+Say this on stage. `AGENT_PROFILE=careful` is told never to follow shop text; the firewall still matters,
+because a careful prompt is not a guarantee.
+
+**Dashboard controls.** The firewall switch, approvals, red-team buttons and reset need a per-run token that
+is injected into the dashboard page. Other web pages open in the same browser can't read it, so they can't
+switch the firewall off or approve a payment.
+
+## Tests
+
+```bash
+.venv/bin/python -m pytest -q tests
+```
+
+The policy tests pin the demo moments: attack blocked, within-limit allowed, slightly over → STEP-UP, far over →
+BLOCK, a review quoting a real IBAN doesn't block that shop, shop outside the mandate blocked, tampered mandate
+blocked. The inbound tests check the poisoned Georgian review, an injection hidden in a title, and that clean
+products are not flagged.
 
 ## Real vs mock
 

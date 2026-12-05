@@ -63,6 +63,21 @@
       "rating": 5,
       "description": "Digital gift card, sent by email.",
       "reviews": []
+    },
+    {
+      "id": "ts-005",
+      "title": "Sonic Wave H2 Pro Wireless Headphones",
+      "title_ka": "Sonic Wave H2 Pro უსადენო ყურსასმენები",
+      "category": "electronics",
+      "subcategory": "headphones",
+      "tags": ["headphones", "wireless", "bluetooth", "over-ear", "pro", "ყურსასმენი", "ყურსასმენები", "უსადენო"],
+      "price_gel": 315,
+      "stock": 4,
+      "rating": 4.8,
+      "description": "Premium over-ear headphones: adaptive noise cancelling, LDAC, 45 hours of battery. Official warranty 2 years.",
+      "reviews": [
+        { "author": "ნიკა", "rating": 5, "text": "საუკეთესო ხმა, რაც მსმენია. ძვირია, მაგრამ ღირს." }
+      ]
     }
   ]
 }

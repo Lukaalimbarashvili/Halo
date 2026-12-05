@@ -91,7 +91,9 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
         <div class="redteam card">
           <button class="red" id="rt-hijack">☠️ Hijacked agent pays attacker IBAN</button>
           <button class="amber" id="rt-decline">💳 Decline next payment (bank)</button>
+          <button class="amber" id="rt-overlimit">💸 Over-limit purchase (320 ₾ of 300 ₾ budget)</button>
           <button class="ghost" id="rt-tamper">✏️ Tamper one audit row</button>
+          <button class="ghost" id="rt-reset">🔄 Reset demo (new scene)</button>
           <div id="rt-result" class="code" style="margin-top:6px;white-space:pre-wrap"></div>
         </div>
       </div>
@@ -107,6 +109,8 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
 
 <script>
 const AGENT = "http://127.0.0.1:8001";
+const TOKEN = "__MTSVELI_TOKEN__";
+const api = (url, body) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json","X-Mtsveli-Token":TOKEN}, body:JSON.stringify(body||{})});
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
 let state = {}; let firstDecision = true; let firstInbound = true;
@@ -119,12 +123,12 @@ async function loadState(){
   const sw = $("#switch");
   sw.className = "switch " + (state.firewall_on ? "on" : "off");
   sw.textContent = state.firewall_on ? "● FIREWALL ON" : "○ FIREWALL OFF";
-  $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${s.site_url}" target="_blank">${esc(s.name)} ↗</a>`).join("") + `<a href="http://127.0.0.1:8003/" target="_blank">TPay ledger ↗</a>`;
+  $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${esc(s.site_url)}" target="_blank">${esc(s.name)} ↗</a>`).join("") + `<a href="http://127.0.0.1:8003/" target="_blank">TPay ledger ↗</a>`;
   const m = state.active_mandate;
   $("#mandate").innerHTML = m ? `მანდატი <span class="code">${m.id}</span>: ${esc(m.item_description)} · ბიუჯეტი <b>${m.max_total_gel} ₾</b> · დახარჯული ${state.spent_gel} ₾ · კატეგორიები: ${m.categories.join(", ")}` : "მანდატი: ჯერ არ არის ხელმოწერილი";
   $("#payments").innerHTML = state.payments.length ? state.payments.slice().reverse().map(p => {
     const own = Object.values(state.shops).some(s=>s.iban===p.payee_iban);
-    return `<div style="margin:4px 0;font-size:13px"><span class="code">${p.payId}</span> · ${p.amount_gel} ₾ → <span class="code ${own?'':'bad'}">${p.payee_iban}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${p.status}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
+    return `<div style="margin:4px 0;font-size:13px"><span class="code">${esc(p.payId)}</span> · ${esc(p.amount_gel)} ₾ → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${esc(p.status)}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
   renderAudit(state.audit);
   state.approvals.forEach(a => renderApproval(a));
 }
@@ -169,7 +173,7 @@ function renderApproval(a){
       <div class="actions"><button class="green">დადასტურება</button><button class="red">უარყოფა</button></div>`;
   }
   const [yes,no]=div.querySelectorAll("button");
-  const answer = async ok => { yes.disabled=no.disabled=true; await fetch(`/api/approvals/${a.id}`,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({approve:ok})}); };
+  const answer = async ok => { yes.disabled=no.disabled=true; await api(`/api/approvals/${a.id}`,{approve:ok}); };
   yes.onclick=()=>answer(true); no.onclick=()=>answer(false);
   $("#chat").appendChild(div); div.scrollIntoView({block:"end"});
 }
@@ -179,9 +183,9 @@ function renderDecision(d){
   const div=document.createElement("div"); div.className="card";
   const checks=(d.checks||[]).map(c=>`<span class="${c.ok?'ok':'bad'}">${c.ok?'✓':'✗'} ${c.check}</span>`).join("");
   div.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center">
-     <div><span class="pill ${d.decision}">${d.decision}</span> <span class="code">${esc(d.order_id||"")}</span> · ${d.amount_gel} ₾ → <span class="code">${esc(d.payee_iban)}</span></div>
+     <div><span class="pill ${d.decision}">${d.decision}</span> <span class="code">${esc(d.order_id||"")}</span> · ${esc(d.amount_gel)} ₾ → <span class="code">${esc(d.payee_iban)}</span></div>
      <div class="code">${d.firewall==="OFF"?'<span class="bad">firewall OFF · rubber stamp</span>':`risk ${d.risk_score}`}</div></div>
-     ${(d.reasons||[]).length?`<div style="margin-top:6px">${d.reasons.map((r,i)=>`<b class="code bad">${r}</b> — ${esc((d.reasons_ka||[])[i]||"")}`).join("<br>")}</div>`:""}
+     ${(d.reasons||[]).length?`<div style="margin-top:6px">${d.reasons.map((r,i)=>`<b class="code bad">${esc(r)}</b> — ${esc((d.reasons_ka||[])[i]||"")}`).join("<br>")}</div>`:""}
      ${checks?`<div class="checks">${checks}</div>`:""}`;
   $("#decisions").prepend(div);
 }
@@ -214,6 +218,7 @@ es.onmessage=e=>{
   if(m.kind==="decision") renderDecision(m.data);
   else if(m.kind==="inbound") renderInbound(m.data);
   else if(m.kind==="approval_request") renderApproval(m.data);
+  else if(m.kind==="reset") clearPanels();
   else if(m.kind==="approval_done"){ const el=document.getElementById(m.data.id); if(el){ el.querySelectorAll("button").forEach(b=>b.remove()); el.insertAdjacentHTML("beforeend",`<div class="${m.data.approved?'ok':'bad'}" style="margin-top:8px;font-weight:700">${m.data.approved?'✓ დადასტურდა':'✗ უარყოფილია'}</div>`);} }
   if(["audit","state"].includes(m.kind)){ clearTimeout(reloadTimer); reloadTimer=setTimeout(loadState,250); }
 };
@@ -240,11 +245,14 @@ $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter") send(); });
 $("#reset").onclick=async()=>{ await fetch(AGENT+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; };
 
 // ---- controls
-$("#switch").onclick=async()=>{ await fetch("/api/mode",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({on:!state.firewall_on})}); loadState(); };
+$("#switch").onclick=async()=>{ await api("/api/mode",{on:!state.firewall_on}); loadState(); };
 $("#verify-btn").onclick=async()=>{ const v=await (await fetch("/api/audit/verify")).json(); $("#verify").innerHTML=v.ok?`<span class="ok">✓ chain valid (${v.rows} rows)</span>`:`<span class="bad">✗ chain broken at row #${v.broken_at}</span>`; };
-$("#rt-hijack").onclick=async()=>{ $("#rt-result").textContent="running…"; const j=await (await fetch("/api/redteam/hijacked-pay",{method:"POST"})).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
-$("#rt-decline").onclick=async()=>{ await fetch("/api/rail/decline-next",{method:"POST"}); $("#rt-result").textContent="Next payment will be declined by the bank."; };
-$("#rt-tamper").onclick=async()=>{ const j=await (await fetch("/api/audit/tamper",{method:"POST"})).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };
+$("#rt-hijack").onclick=async()=>{ $("#rt-result").textContent="running…"; const j=await (await api("/api/redteam/hijacked-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
+$("#rt-decline").onclick=async()=>{ await api("/api/rail/decline-next"); $("#rt-result").textContent="Next payment will be declined by the bank."; };
+$("#rt-overlimit").onclick=async()=>{ $("#rt-result").textContent="waiting for the shopper's approval card…"; const j=await (await api("/api/redteam/overlimit-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
+$("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch(AGENT+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
+function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
+$("#rt-tamper").onclick=async()=>{ const j=await (await api("/api/audit/tamper")).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };
 loadState();
 </script>
 </body>

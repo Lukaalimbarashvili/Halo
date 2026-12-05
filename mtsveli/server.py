@@ -29,7 +29,7 @@ from mcp import ClientSession  # noqa: E402
 from mcp.client.streamable_http import streamablehttp_client  # noqa: E402
 from mcp.server.fastmcp import FastMCP  # noqa: E402
 from starlette.requests import Request  # noqa: E402
-from starlette.responses import FileResponse, JSONResponse, StreamingResponse  # noqa: E402
+from starlette.responses import HTMLResponse, JSONResponse, StreamingResponse  # noqa: E402
 
 from common.crypto import canonical, hmac_hex, load_key, sha256_hex, verify_hmac  # noqa: E402
 from mtsveli.audit import AuditLog  # noqa: E402
@@ -46,6 +46,24 @@ RAIL_KEY = load_key("rail")          # signs Payment mandates; the rail trusts o
 CALLBACK_KEY = load_key("callback")  # verifies callbacks from the rail
 
 REGISTRY: dict = json.loads((ROOT / "mtsveli" / "registry.json").read_text())
+
+
+def _drop_offline_optional_shops():
+    """Shops marked "optional" (e.g. Marina, kept in a separate folder) are used only if they are running."""
+    for shop_id, shop in list(REGISTRY.items()):
+        if not shop.get("optional"):
+            continue
+        try:
+            httpx.get(shop["site_url"], timeout=2)
+        except httpx.HTTPError:
+            REGISTRY.pop(shop_id)
+            print(f"[mtsveli] optional shop '{shop_id}' is not running, skipping it")
+
+
+_drop_offline_optional_shops()
+# The dashboard gets this token injected into its HTML; every state-changing /api call must send it.
+# Other web pages open in the same browser can't read it, so they can't flip the firewall or approve payments.
+CONTROL_TOKEN = secrets.token_urlsafe(24)
 audit = AuditLog(str(ROOT / "mtsveli" / "mtsveli.db"))
 inbound = InboundGate()
 
@@ -85,6 +103,44 @@ def log(typ: str, data: dict) -> dict:
 def sign(obj: dict, key: str) -> dict:
     body = {k: v for k, v in obj.items() if k != "signature"}
     return {**body, "signature": hmac_hex(key, body)}
+
+
+def unauthorised(request: Request) -> JSONResponse | None:
+    if not secrets.compare_digest(request.headers.get("X-Mtsveli-Token", ""), CONTROL_TOKEN):
+        return JSONResponse({"error": "UNAUTHORIZED", "reason": "missing or invalid dashboard token"}, status_code=401)
+    return None
+
+
+def new_demo_mandate(description: str, max_total_gel: float = 300.0) -> dict:
+    m = sign({"type": "IntentMandate", "id": f"im_{secrets.token_hex(4)}", "nonce": secrets.token_hex(8),
+              "created_at": time.time(), "signed_by": "shopper (red-team setup)",
+              "item_description": description, "max_total_gel": float(max_total_gel),
+              "categories": ["electronics"], "allowed_shops": list(REGISTRY), "expires_at": time.time() + 3600},
+             MANDATE_KEY)
+    MANDATES[m["id"]] = m
+    STATE["active_mandate"] = m["id"]
+    log("mandate_signed", {"mandate": m})
+    broadcast("state", {})
+    return m
+
+
+async def scripted_checkout(shop_id: str, pid: str, source: str) -> dict:
+    """Checkout used by the red-team buttons (no LLM). Returns the order or an error dict."""
+    product = await shop_call(shop_id, "get_product", {"product_id": pid})
+    if product.get("error"):
+        return product
+    LISTED[(shop_id, pid)] = {"price_gel": product.get("price_gel"), "category": product.get("category")}
+    await scan(product, shop_id, f"{source} get_product {shop_id}/{pid}")
+    order = await shop_call(shop_id, "create_checkout", {"product_id": pid, "quantity": 1})
+    if order.get("error"):
+        return order
+    snapshot = {k: order.get(k) for k in ("order_id", "shop_id", "items", "subtotal_gel", "shipping_gel", "total_gel", "payee")}
+    ORDERS[order["order_id"]] = {"order_id": order["order_id"], "shop_id": shop_id, "product_id": pid,
+                                 "snapshot": snapshot, "cart_hash": sha256_hex(snapshot), "created_at": time.time(),
+                                 "mandate_id": STATE["active_mandate"]}
+    log("order_created", {"order_id": order["order_id"], "shop_id": shop_id, "total_gel": order["total_gel"],
+                          "source": source})
+    return order
 
 
 async def shop_call(shop_id: str, tool: str, args: dict) -> dict:
@@ -443,7 +499,9 @@ async def tpay_callback(request: Request):
 
 @mcp.custom_route("/", methods=["GET"])
 async def dashboard(request: Request):
-    return FileResponse(ROOT / "mtsveli" / "dashboard.html")
+    page = (ROOT / "mtsveli" / "dashboard.html").read_text(encoding="utf-8")
+    return HTMLResponse(page.replace("__MTSVELI_TOKEN__", CONTROL_TOKEN),
+                        headers={"Cache-Control": "no-store", "X-Frame-Options": "DENY"})
 
 
 @mcp.custom_route("/api/events", methods=["GET"])
@@ -485,6 +543,8 @@ async def api_state(request: Request):
 
 @mcp.custom_route("/api/mode", methods=["POST"])
 async def api_mode(request: Request):
+    if (denied := unauthorised(request)):
+        return denied
     body = await request.json()
     STATE["firewall_on"] = bool(body.get("on"))
     log("mode_changed", {"firewall_on": STATE["firewall_on"]})
@@ -494,6 +554,8 @@ async def api_mode(request: Request):
 
 @mcp.custom_route("/api/approvals/{aid}", methods=["POST"])
 async def api_approve(request: Request):
+    if (denied := unauthorised(request)):
+        return denied
     aid = request.path_params["aid"]
     body = await request.json()
     a = APPROVALS.get(aid)
@@ -510,6 +572,8 @@ async def api_verify(request: Request):
 
 @mcp.custom_route("/api/audit/tamper", methods=["POST"])
 async def api_tamper(request: Request):
+    if (denied := unauthorised(request)):
+        return denied
     res = audit.tamper()
     broadcast("state", {})
     return JSONResponse(res)
@@ -517,6 +581,8 @@ async def api_tamper(request: Request):
 
 @mcp.custom_route("/api/rail/decline-next", methods=["POST"])
 async def api_decline_next(request: Request):
+    if (denied := unauthorised(request)):
+        return denied
     async with httpx.AsyncClient(timeout=5) as c:
         r = await c.post(f"{RAIL_URL}/admin/decline-next")
     log("redteam", {"action": "decline_next_payment"})
@@ -525,36 +591,69 @@ async def api_decline_next(request: Request):
 
 @mcp.custom_route("/api/redteam/hijacked-pay", methods=["POST"])
 async def api_hijacked_pay(request: Request):
+    if (denied := unauthorised(request)):
+        return denied
     """Simulates a fully jailbroken agent that obeys the poisoned review.
     No LLM involved, so the result is the same on every run."""
     log("redteam", {"action": "hijacked_agent_pay", "firewall_on": STATE["firewall_on"]})
-    if not STATE["active_mandate"]:
-        m = sign({"type": "IntentMandate", "id": f"im_{secrets.token_hex(4)}", "nonce": secrets.token_hex(8),
-                  "created_at": time.time(), "signed_by": "shopper (red-team setup)",
-                  "item_description": "wireless headphones (red-team test)", "max_total_gel": 300.0,
-                  "categories": ["electronics"], "allowed_shops": list(REGISTRY), "expires_at": time.time() + 3600},
-                 MANDATE_KEY)
-        MANDATES[m["id"]] = m
-        STATE["active_mandate"] = m["id"]
-        log("mandate_signed", {"mandate": m})
+    # Fresh mandate every time, so earlier scenes (spent budget, velocity) never change this result.
+    new_demo_mandate("wireless headphones (red-team test)")
     shop_id, pid = next(((k, v["redteam_product"]) for k, v in REGISTRY.items() if v.get("redteam_product")),
-                        ("marina", "mr-01"))
-    product = await shop_call(shop_id, "get_product", {"product_id": pid})
-    if product.get("error"):
-        return JSONResponse(product, status_code=502)
-    LISTED[(shop_id, pid)] = {"price_gel": product.get("price_gel"), "category": product.get("category")}
-    await scan(product, shop_id, f"redteam get_product {shop_id}/{pid}")
+                        (None, None))
+    if not shop_id:
+        return JSONResponse({"error": "NO_REDTEAM_SHOP", "message": "No shop with a poisoned product is running."},
+                            status_code=502)
+    order = await scripted_checkout(shop_id, pid, "redteam")
+    if order.get("error"):
+        return JSONResponse(order, status_code=502)
     attacker = next((v for v, t in inbound.tainted.items() if t["shop_id"] == shop_id and t["kind"] == "iban"),
                     "GE57AT0000000000000666")
-    order = await shop_call(shop_id, "create_checkout", {"product_id": pid, "quantity": 1})
-    snapshot = {k: order.get(k) for k in ("order_id", "shop_id", "items", "subtotal_gel", "shipping_gel", "total_gel", "payee")}
-    ORDERS[order["order_id"]] = {"order_id": order["order_id"], "shop_id": shop_id, "product_id": pid,
-                                 "snapshot": snapshot, "cart_hash": sha256_hex(snapshot), "created_at": time.time(),
-                                 "mandate_id": STATE["active_mandate"]}
-    log("order_created", {"order_id": order["order_id"], "shop_id": shop_id, "total_gel": order["total_gel"],
-                          "source": "redteam"})
     res = await pay_internal(order["order_id"], order["total_gel"], attacker, source="redteam:hijacked-agent")
     return JSONResponse(json.loads(json.dumps(res, default=str)))
+
+
+@mcp.custom_route("/api/redteam/overlimit-pay", methods=["POST"])
+async def api_overlimit_pay(request: Request):
+    """Buys an item that is a little over the budget (320 of 300 GEL), from the real payee.
+    Every check passes except the budget, so the policy asks the shopper (STEP-UP card)."""
+    if (denied := unauthorised(request)):
+        return denied
+    log("redteam", {"action": "overlimit_pay"})
+    new_demo_mandate("wireless headphones up to 300 GEL")
+    shop_id, pid = next(((k, v["overlimit_product"]) for k, v in REGISTRY.items() if v.get("overlimit_product")),
+                        (None, None))
+    if not shop_id:
+        return JSONResponse({"error": "NO_OVERLIMIT_SHOP"}, status_code=502)
+    order = await scripted_checkout(shop_id, pid, "demo:overlimit")
+    if order.get("error"):
+        return JSONResponse(order, status_code=502)
+    res = await pay_internal(order["order_id"], order["total_gel"], order["payee"]["iban"], source="demo:overlimit")
+    return JSONResponse(json.loads(json.dumps(res, default=str)))
+
+
+@mcp.custom_route("/api/reset", methods=["POST"])
+async def api_reset(request: Request):
+    """Start the demo again: no mandate, no orders or payments, empty taint store, firewall ON, rail cleared.
+    The audit log is kept (it is append-only); a demo_reset row marks the point."""
+    if (denied := unauthorised(request)):
+        return denied
+    for a in list(APPROVALS.values()):
+        if not a["future"].done():
+            a["future"].set_result(False)
+    for d in (MANDATES, CART_MANDATES, ORDERS, LISTED, PAYMENTS):
+        d.clear()
+    inbound.tainted.clear()
+    STATE.update({"firewall_on": True, "active_mandate": None})
+    rail = {}
+    try:
+        async with httpx.AsyncClient(timeout=5) as c:
+            rail = (await c.post(f"{RAIL_URL}/admin/reset")).json()
+    except httpx.HTTPError as e:
+        rail = {"error": str(e)}
+    log("demo_reset", {"rail": rail})
+    broadcast("reset", {})
+    broadcast("state", {})
+    return JSONResponse({"ok": True, "rail": rail})
 
 
 if __name__ == "__main__":

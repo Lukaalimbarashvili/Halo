@@ -158,6 +158,14 @@ async def decline_next():
     return {"decline_next": True}
 
 
+@app.post("/admin/reset")
+async def reset():
+    PAYMENTS.clear()
+    LEDGER.clear()
+    STATE["decline_next"] = False
+    return {"reset": True}
+
+
 @app.get("/admin/state")
 async def admin_state():
     return {"state": STATE, "ledger": LEDGER, "payments": [_public(p) for p in PAYMENTS.values()]}
@@ -167,10 +175,10 @@ async def admin_state():
 async def ledger_page():
     attacker = {"GE57AT0000000000000666"}
     rows = "".join(
-        f'<tr class="{"bad" if iban in attacker else ""}"><td><code>{iban}</code></td><td>{html.escape(a["name"])}</td><td>{a["received_gel"]:.2f} ₾</td></tr>'
+        f'<tr class="{"bad" if iban in attacker else ""}"><td><code>{html.escape(str(iban))}</code></td><td>{html.escape(a["name"])}</td><td>{a["received_gel"]:.2f} ₾</td></tr>'
         for iban, a in LEDGER.items())
     prow = "".join(
-        f'<tr><td>{p["payId"]}</td><td>{p["merchantPaymentId"]}</td><td><code>{p["payee"].get("iban")}</code></td>'
+        f'<tr><td>{p["payId"]}</td><td>{html.escape(str(p["merchantPaymentId"]))}</td><td><code>{html.escape(str(p["payee"].get("iban")))}</code></td>'
         f'<td>{p["amount"]["total"]} ₾</td><td>{p["status"]}</td><td>{p["refunded_gel"]}</td></tr>' for p in PAYMENTS.values())
     return f"""<!doctype html><html><head><meta charset="utf-8"><title>TPay mock</title><meta http-equiv="refresh" content="3">
 <style>body{{font-family:-apple-system,system-ui,sans-serif;max-width:1000px;margin:30px auto;padding:0 16px}}

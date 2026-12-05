@@ -14,7 +14,10 @@ import unicodedata
 
 from common.crypto import sha256_hex
 
-FREE_TEXT_KEYS = {"description", "text", "note", "seller_note", "faq", "comment"}
+# Everything a shop returns is scanned, except these structured fields (ids, codes, money, the registered IBAN).
+# Titles, names, tags, unknown keys and so on are all treated as free text, so an injection can't hide there.
+STRUCTURED_KEYS = {"id", "product_id", "order_id", "shop_id", "payment_id", "payId", "currency", "status",
+                   "category", "iban", "created_at", "error"}
 
 INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­]")
 TAG_CHARS = re.compile("[\U000E0000-\U000E007F]")
@@ -142,16 +145,16 @@ class InboundGate:
         (firewall OFF), but we still record what we would have found."""
         fields: list[tuple[list, str]] = []
 
-        def walk(o, path):
-            if isinstance(o, dict):
+        def walk(o, path, key=None):
+            if isinstance(o, str):
+                if key not in STRUCTURED_KEYS and o.strip():
+                    fields.append((path, o))
+            elif isinstance(o, dict):
                 for k, v in o.items():
-                    if isinstance(v, str) and k in FREE_TEXT_KEYS:
-                        fields.append((path + [k], v))
-                    else:
-                        walk(v, path + [k])
+                    walk(v, path + [k], k)
             elif isinstance(o, list):
                 for i, v in enumerate(o):
-                    walk(v, path + [i])
+                    walk(v, path + [i], key)
 
         walk(obj, [])
         report = {"shop_id": shop_id, "fields_scanned": len(fields), "flagged": []}

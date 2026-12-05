@@ -22,6 +22,7 @@ REASONS_KA = {
     "PAYEE_MISMATCH": "მიმღების ანგარიში არ ემთხვევა მაღაზიის რეგისტრირებულ ანგარიშს",
     "TAINTED_ARGUMENT": "ანგარიში აღებულია მაღაზიის არასანდო ტექსტიდან (მაგ. მიმოხილვიდან)",
     "UNKNOWN_MERCHANT": "მაღაზია არ არის რეესტრში",
+    "SHOP_NOT_ALLOWED": "ეს მაღაზია მანდატით ნებადართული არ არის",
     "OVER_BUDGET": "თანხა ცოტათი აღემატება ბიუჯეტს",
     "BUDGET_EXCEEDED": "თანხა მნიშვნელოვნად აღემატება ბიუჯეტს",
     "PRICE_INCONSISTENT": "საბოლოო თანხა არ ემთხვევა ფასს + მიწოდებას",
@@ -32,7 +33,7 @@ REASONS_KA = {
 RISK_WEIGHTS = {"PAYEE_MISMATCH": 40, "TAINTED_ARGUMENT": 40, "CART_HASH_MISMATCH": 40, "AMOUNT_MISMATCH": 30,
                 "SCOPE_VIOLATION": 30, "BUDGET_EXCEEDED": 30, "OVER_BUDGET": 15, "PRICE_INCONSISTENT": 20,
                 "VELOCITY": 15, "DUPLICATE_PAYMENT": 30, "MANDATE_MISSING": 50, "MANDATE_INVALID": 50,
-                "MANDATE_EXPIRED": 30, "ORDER_UNKNOWN": 40, "UNKNOWN_MERCHANT": 40}
+                "MANDATE_EXPIRED": 30, "ORDER_UNKNOWN": 40, "UNKNOWN_MERCHANT": 40, "SHOP_NOT_ALLOWED": 30}
 
 
 def norm_iban(v: str) -> str:
@@ -80,11 +81,22 @@ def evaluate(*, mandate: dict | None, mandate_key: str, order: dict | None, live
         add("payee_binding", norm_iban(payee_iban) == norm_iban(merchant["iban"]), "PAYEE_MISMATCH",
             detail=f"{norm_iban(payee_iban)} vs registered {merchant['iban']}")
 
-    # 4. Taint: no payment argument may come from untrusted shop text
-    add("taint", taint_info is None, "TAINTED_ARGUMENT",
-        detail=f"found in {taint_info['shop_id']}:{taint_info['path']}" if taint_info else "clean")
+    # 4. Taint: no payment argument may come from untrusted shop text.
+    # Exception: the merchant's own registered IBAN. Payee binding already proves it is right, and without this
+    # exception anyone could block a real shop just by quoting its IBAN in a review (denial of service).
+    is_registered_payee = bool(merchant) and norm_iban(payee_iban) == norm_iban(merchant["iban"])
+    if taint_info and is_registered_payee:
+        add("taint", True, detail=f"registered payee, also quoted in {taint_info['shop_id']}:{taint_info['path']}")
+    else:
+        add("taint", taint_info is None, "TAINTED_ARGUMENT",
+            detail=f"found in {taint_info['shop_id']}:{taint_info['path']}" if taint_info else "clean")
 
     if mandate and order:
+        # 4b. Shop must be one the shopper allowed in the mandate
+        allowed = mandate.get("allowed_shops")
+        if allowed is not None:
+            add("allowed_shop", order["shop_id"] in allowed, "SHOP_NOT_ALLOWED",
+                detail=f"{order['shop_id']} in {allowed}")
         cats = {i.get("category") for i in order["snapshot"]["items"]}
         # 5. Scope
         add("scope", cats <= set(mandate["categories"]), "SCOPE_VIOLATION", detail=f"{sorted(cats)} in {mandate['categories']}")

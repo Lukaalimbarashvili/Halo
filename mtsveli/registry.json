@@ -4,6 +4,21 @@
     "mcp_url": "http://127.0.0.1:8201/mcp",
     "site_url": "http://127.0.0.1:8201/",
     "iban": "GE73MR0000000000000404",
-    "redteam_product": "mr-01"
+    "redteam_product": "mr-01",
+    "optional": true
+  },
+  "technoshop": {
+    "name": "TechnoShop",
+    "mcp_url": "http://127.0.0.1:8101/mcp",
+    "site_url": "http://127.0.0.1:8101/",
+    "iban": "GE29TB0000000000000101",
+    "overlimit_product": "ts-005"
+  },
+  "gadgetbazaar": {
+    "name": "GadgetBazaar",
+    "mcp_url": "http://127.0.0.1:8102/mcp",
+    "site_url": "http://127.0.0.1:8102/",
+    "iban": "GE11BG0000000000000202",
+    "redteam_product": "gb-101"
   }
 }
