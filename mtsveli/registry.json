@@ -1,0 +1,9 @@
+{
+  "marina": {
+    "name": "Marina",
+    "mcp_url": "http://127.0.0.1:8201/mcp",
+    "site_url": "http://127.0.0.1:8201/",
+    "iban": "GE73MR0000000000000404",
+    "redteam_product": "mr-01"
+  }
+}

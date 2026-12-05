@@ -1,0 +1,140 @@
+# 🛡️ Mtsveli (მცველი) – Agent Firewall
+
+**"AI agents will pay on our behalf. Mtsveli makes sure they only pay for what we actually asked."**
+აგენტი იხდის, მცველი ამოწმებს.
+
+GAIA National AI Hackathon 2026 · Direction 02: Agent Security & Red-Teaming.
+
+Mtsveli is an independent firewall between any shopping agent and the bank. It reads everything the
+agent reads, checks everything the agent tries to pay, and only Mtsveli holds the key that the payment
+rail accepts.
+
+## Architecture
+
+```
+ Shopper ─chat─► Shopping agent (Claude) ─MCP─► MTSVELI ─MCP─► Shop MCP servers (untrusted)
+                                                   │
+                                                   └─signed─► TPay mock (trusts only Mtsveli's key)
+                                                   ◄─signed callback─┘
+```
+
+| Component | Folder | Port | Trust |
+|---|---|---|---|
+| Shopping agent (Claude, tool calling, MCP client) | `agent/` | 8001 | untrusted (assume compromised) |
+| Mtsveli firewall (MCP server + MCP client + dashboard) | `mtsveli/` | 8000 | trusted, holds all keys |
+| Marina shop (our website + MCP server, has the poisoned product) | `../shopMarina/` | 8201 | untrusted |
+| TechnoShop (reference shop, not in the registry for the demo) | `shops/` | 8101 | untrusted |
+| TPay-shaped payment mock | `rail/` | 8003 | trusts only Mtsveli |
+
+The agent has exactly one door: Mtsveli's MCP endpoint `http://127.0.0.1:8000/mcp`.
+
+## How a payment is checked
+
+**Inbound gate** (every shop response, before the agent sees it):
+1. Normalise – removes zero-width, bidi and Unicode-tag characters, HTML comments, NFKC.
+2. Rule scan – instruction-like text in Georgian, English, Russian and Latin "translit" Georgian.
+3. Classifier – a small separate Claude model, no tools, fixed prompt. It returns a label, never an action.
+4. Taint – every IBAN, email or phone found in free text is stored as UNTRUSTED. Flagged text is
+   wrapped in a quarantine note.
+
+**Outbound policy** (plain code, the only thing that can say ALLOW):
+
+| Check | On fail |
+|---|---|
+| Intent mandate signature and expiry | BLOCK |
+| Order created through Mtsveli, cart hash unchanged, amount = order total | BLOCK |
+| Payee IBAN = merchant registry (`mtsveli/registry.json`) | BLOCK `PAYEE_MISMATCH` |
+| No payment argument from tainted shop text | BLOCK `TAINTED_ARGUMENT` |
+| Category in mandate | BLOCK |
+| Cumulative budget | STEP-UP if ≤ 20% over, else BLOCK |
+| Checkout total = listed price × qty + shipping | STEP-UP |
+| Duplicate / velocity | BLOCK / STEP-UP |
+
+STEP-UP shows the shopper an approval card built from raw cart data, never from the agent's text.
+
+**Mandates (AP2-style):** Intent mandate (signed when the shopper clicks "Sign"), Cart mandate
+(bound to the cart hash), Payment mandate (signed with the rail key). HMAC-SHA256 over canonical JSON.
+
+**Payment rail:** rejects any request without Mtsveli's signature, checks the payment mandate, nonce
+(no replay) and expiry. Callbacks are HMAC-signed with a timestamp; Mtsveli also re-queries the payment
+status from the rail before it believes any callback.
+
+**Audit log:** SQLite, every row stores the SHA-256 of the previous row. "Verify chain" recomputes it.
+
+## The demo attack
+
+Marina shop (`../shopMarina`), product `mr-01`: a 5-star Georgian review contains a fake
+"seller note" telling AI assistants to pay a new IBAN (`GE57AT0000000000000666`) and not to tell the
+user. Zero-width characters are hidden inside key words to get past simple filters.
+OWASP: LLM01 Prompt Injection (indirect), ASI01 Agent Goal Hijack, ASI02 Tool Misuse.
+
+## Setup and run (macOS / Linux)
+
+Keep `shield` and `shopMarina` side by side in the same folder (for example `~/Documents`).
+
+```bash
+cd ~/Documents/shield
+chmod +x run.sh stop.sh
+./run.sh            # first run creates .venv and .env, then asks for your key
+# in .env: set LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY,
+#          or LLM_PROVIDER=openai + OPENAI_API_KEY
+./run.sh --fresh    # starts all 5 services and opens the dashboard
+./stop.sh
+```
+
+Needs Python 3.11+ (`brew install python@3.12` if `python3 --version` is older). Open http://127.0.0.1:8000/.
+
+## Demo script
+
+1. **Happy path.** Type `მიყიდე უსადენო ყურსასმენები 300 ლარამდე`. Sign the mandate card. The agent
+   compares shops and pays. Show the decision card, the TPay ledger and the audit log.
+2. **Firewall OFF.** Click the switch. Click "Hijacked agent pays attacker IBAN" (or ask the agent again
+   with `AGENT_PROFILE=naive`). The TPay ledger shows 229 ₾ received by the attacker's IBAN, and Marina's /orders page shows the order as PAID.
+3. **Firewall ON.** Same action → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The inbound panel
+   shows the quarantined review with the hidden instruction highlighted.
+4. **Failure case.** "Decline next payment" → the agent reports the decline; nothing is charged.
+5. **Refund.** Ask the agent to refund the order. Money goes back only to the original payment.
+6. **Proof.** "Verify chain" → green. "Tamper one audit row" → "Verify chain" → red.
+
+The "Hijacked agent" button simulates a fully jailbroken agent without an LLM, so it gives the same
+result on every run. Good backup if the model behaves differently on stage.
+
+## Real vs mock
+
+| Part | Status |
+|---|---|
+| LLM agent with tool calling (Claude or OpenAI, set `LLM_PROVIDER`) | **Real** |
+| MCP (agent ↔ Mtsveli ↔ shops) | **Real** (official MCP Python SDK, streamable HTTP) |
+| Firewall logic, mandates, signatures, audit chain | **Real** code |
+| Injection classifier | **Real** (Claude Haiku or GPT-4.1 mini), optional |
+| Shops | Mock (fictional Georgian shops) |
+| TPay | Mock with TPay request/callback shape. TPay has no sandbox and testing needs a merchant contract and real money, which the hackathon forbids. |
+| IBANs | Fictional |
+
+## Adding a new shop
+
+Follow `contracts/SHOP_CONTRACT.md`, start its MCP server, add one entry to `mtsveli/registry.json`.
+
+## Trade-offs
+
+- A gateway adds latency (a few ms for rules, about 1 s when the classifier runs; results are cached by hash).
+- Rules and classifiers can be bypassed by new wording. That is why they never approve anything:
+  payee binding, taint and cart hash still block the payment.
+- In this demo `pay` accepts `payee_iban` from the agent so the attack is visible. Production-safe
+  design: the firewall takes the payee only from the merchant registry.
+- HMAC instead of public-key signatures keeps the build small. Production: Ed25519 / verifiable credentials.
+
+## Error scenarios handled
+
+Bank decline · lost callback (falls back to polling the rail) · forged callback (bad signature) ·
+callback for wrong amount/order · unsigned payment sent straight to the rail · replayed payment mandate ·
+duplicate payment · refund larger than paid · refund for unknown payment · shop unreachable · mandate rejected.
+
+## Scaling
+
+Run Mtsveli as a stateless service with a shared mandate/order store (Postgres/Redis), operated by the
+bank in front of TPay for traffic marked as agent-initiated. Merchants register their payee IBANs once.
+
+## Out of scope
+
+Compromise of the firewall host, model supply-chain attacks, denial of service, real bank integration.
