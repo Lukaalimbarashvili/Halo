@@ -76,8 +76,6 @@ audit = AuditLog(str(ROOT / "mtsveli" / "mtsveli.db"))
 inbound = InboundGate()
 
 STATE = {"firewall_on": True, "active_mandate": None}
-# Known categories. Categories seen in search results are also accepted, so a new shop needs no change here.
-CATEGORIES = ["electronics", "accessories", "kids", "home", "gift_cards", "clothing"]
 MANDATES: dict[str, dict] = {}
 CART_MANDATES: dict[str, dict] = {}
 ORDERS: dict[str, dict] = {}
@@ -227,9 +225,10 @@ async def list_shops() -> dict:
 
 
 @mcp.tool()
-async def search_products(query: str = "", max_price_gel: float | None = None) -> dict:
-    """Search the shops by product name (Georgian or English). Each result has its own category."""
-    log("tool_call", {"tool": "search_products", "args": {"query": query, "max_price_gel": max_price_gel}})
+async def search_products(query: str = "", max_price_gel: float | None = None, min_price_gel: float | None = None) -> dict:
+    """Search the shops by product name (Georgian or English). Optional price range in GEL."""
+    log("tool_call", {"tool": "search_products",
+                      "args": {"query": query, "min_price_gel": min_price_gel, "max_price_gel": max_price_gel}})
     shops = agent_shops()
     args = {"query": query, "max_price_gel": max_price_gel, "category": None}
     results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in shops))
@@ -239,6 +238,8 @@ async def search_products(query: str = "", max_price_gel: float | None = None) -
             continue
         res = await scan(res, shop_id, "search_products")
         for item in res.get("results", []):
+            if min_price_gel is not None and item["price_gel"] < min_price_gel:
+                continue
             LISTED[(shop_id, item["id"])] = {"price_gel": item["price_gel"], "category": item["category"]}
             out.append({"shop_id": shop_id, "shop_name": REGISTRY[shop_id]["name"], **item})
     return {"results": out}
@@ -256,27 +257,27 @@ async def get_product(shop_id: str, product_id: str) -> dict:
 
 
 @mcp.tool()
-async def propose_intent_mandate(item_description: str, max_total_gel: float, categories: list[str],
+async def propose_intent_mandate(item_description: str, max_total_gel: float, min_price_gel: float | None = None,
                                  expires_in_hours: float = 24) -> dict:
-    """Propose the shopping mandate (budget, category, expiry). Call it after you have chosen a product.
-    categories: the "category" value of the chosen product, copied from the search result.
+    """Propose the shopping mandate. Call it FIRST, before any search, as soon as you know the item and the budget.
+    item_description: the shopper's words for the item only (color, size, brand...), WITHOUT the price words.
+    max_total_gel: the upper price ("300-მდე", "max 300", or the top of "200-300").
+    min_price_gel: only when the shopper gave a lower price ("200-300", "200-დან"); otherwise leave empty.
     The shopper signs it on a card in the Mtsveli app; this call waits for the answer."""
     log("tool_call", {"tool": "propose_intent_mandate",
-                      "args": {"item_description": item_description, "max_total_gel": max_total_gel,
-                               "categories": categories, "expires_in_hours": expires_in_hours}})
-    known = set(CATEGORIES) | {v["category"] for v in LISTED.values() if v.get("category")}
-    bad = [c for c in categories if c not in known]
-    if bad or not categories:
-        return {"status": "INVALID_CATEGORIES", "invalid": bad, "allowed": sorted(known),
-                "message": "Use the category value of the chosen product."}
+                      "args": {"item_description": item_description, "min_price_gel": min_price_gel,
+                               "max_total_gel": max_total_gel, "expires_in_hours": expires_in_hours}})
+    if min_price_gel is not None and float(min_price_gel) > float(max_total_gel):
+        return {"status": "INVALID_RANGE", "message": "min_price_gel is larger than max_total_gel."}
     expires_at = time.time() + float(expires_in_hours) * 3600
-    card = {"item_description": item_description, "max_total_gel": float(max_total_gel), "categories": categories,
-            "allowed_shops": agent_shops(), "expires_at": expires_at}
+    # The shopper signs only what they said: the item and the budget. expires_at is a fixed safety limit.
+    card = {"item_description": item_description, "max_total_gel": float(max_total_gel), "expires_at": expires_at,
+            **({"min_price_gel": float(min_price_gel)} if min_price_gel else {})}
     if not await ask_human("intent_mandate", card):
         return {"status": "REJECTED_BY_SHOPPER", "message": "The shopper did not sign the mandate."}
     mandate = activate_mandate(card, signed_by="shopper")
-    return {"status": "SIGNED", "mandate_id": mandate["id"], "max_total_gel": mandate["max_total_gel"],
-            "categories": categories}
+    return {"status": "SIGNED", "mandate_id": mandate["id"], "item_description": item_description,
+            "min_price_gel": mandate.get("min_price_gel"), "max_total_gel": mandate["max_total_gel"]}
 
 
 @mcp.tool()

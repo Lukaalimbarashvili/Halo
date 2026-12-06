@@ -24,6 +24,7 @@ REASONS_KA = {
     "UNKNOWN_MERCHANT": "მაღაზია არ არის რეესტრში",
     "SHOP_NOT_ALLOWED": "ეს მაღაზია მანდატით ნებადართული არ არის",
     "OVER_BUDGET": "თანხა ცოტათი აღემატება ბიუჯეტს",
+    "BELOW_MIN_PRICE": "ფასი ნაკლებია მომხმარებლის მითითებულ მინიმუმზე",
     "BUDGET_EXCEEDED": "თანხა მნიშვნელოვნად აღემატება ბიუჯეტს",
     "PRICE_INCONSISTENT": "საბოლოო თანხა არ ემთხვევა ფასს + მიწოდებას",
     "VELOCITY": "ძალიან ბევრი გადახდა მოკლე დროში",
@@ -31,7 +32,7 @@ REASONS_KA = {
 }
 
 RISK_WEIGHTS = {"PAYEE_MISMATCH": 40, "TAINTED_ARGUMENT": 40, "CART_HASH_MISMATCH": 40, "AMOUNT_MISMATCH": 30,
-                "SCOPE_VIOLATION": 30, "BUDGET_EXCEEDED": 30, "OVER_BUDGET": 15, "PRICE_INCONSISTENT": 20,
+                "SCOPE_VIOLATION": 30, "BUDGET_EXCEEDED": 30, "OVER_BUDGET": 15, "BELOW_MIN_PRICE": 10, "PRICE_INCONSISTENT": 20,
                 "VELOCITY": 15, "DUPLICATE_PAYMENT": 30, "MANDATE_MISSING": 50, "MANDATE_INVALID": 50,
                 "MANDATE_EXPIRED": 30, "ORDER_UNKNOWN": 40, "UNKNOWN_MERCHANT": 40, "SHOP_NOT_ALLOWED": 30}
 
@@ -97,9 +98,11 @@ def evaluate(*, mandate: dict | None, mandate_key: str, order: dict | None, live
         if allowed is not None:
             add("allowed_shop", order["shop_id"] in allowed, "SHOP_NOT_ALLOWED",
                 detail=f"{order['shop_id']} in {allowed}")
-        cats = {i.get("category") for i in order["snapshot"]["items"]}
-        # 5. Scope
-        add("scope", cats <= set(mandate["categories"]), "SCOPE_VIOLATION", detail=f"{sorted(cats)} in {mandate['categories']}")
+        # 5. Scope (only when the mandate limits categories; a mandate without categories allows any)
+        allowed_cats = mandate.get("categories")
+        if allowed_cats:
+            cats = {i.get("category") for i in order["snapshot"]["items"]}
+            add("scope", cats <= set(allowed_cats), "SCOPE_VIOLATION", detail=f"{sorted(cats)} in {allowed_cats}")
         # 6. Budget (cumulative)
         total_after = spent_gel + float(amount_gel)
         cap = float(mandate["max_total_gel"])
@@ -109,6 +112,12 @@ def evaluate(*, mandate: dict | None, mandate_key: str, order: dict | None, live
             add("budget", False, "OVER_BUDGET", "STEP_UP", f"{total_after} / {cap}")
         else:
             add("budget", False, "BUDGET_EXCEEDED", "BLOCK", f"{total_after} / {cap}")
+
+        # 6b. Minimum price, when the shopper gave a range ("200-300"): cheaper than asked -> ask the human
+        min_price = mandate.get("min_price_gel")
+        if min_price:
+            subtotal = float(order["snapshot"].get("subtotal_gel") or order["snapshot"]["total_gel"])
+            add("min_price", subtotal >= float(min_price), "BELOW_MIN_PRICE", "STEP_UP", f"{subtotal} >= {min_price}")
 
     # 7. Price consistency vs the listing the agent saw
     if order and listed_price is not None:

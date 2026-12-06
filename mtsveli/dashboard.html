@@ -124,7 +124,7 @@ async function loadState(){
   sw.textContent = state.firewall_on ? "● FIREWALL ON" : "○ FIREWALL OFF";
   $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${esc(s.site_url)}" target="_blank">${esc(s.name)} ↗</a>`).join("") + `<a href="http://127.0.0.1:8003/" target="_blank">TPay ledger ↗</a>`;
   const m = state.active_mandate;
-  $("#mandate").innerHTML = m ? `მანდატი <span class="code">${m.id}</span>: ${esc(m.item_description)} · ბიუჯეტი <b>${m.max_total_gel} ₾</b> · დახარჯული ${state.spent_gel} ₾ · კატეგორიები: ${m.categories.join(", ")}` : "მანდატი: ჯერ არ არის ხელმოწერილი";
+  $("#mandate").innerHTML = m ? `მანდატი <span class="code">${m.id}</span>: ${esc(m.item_description)} · ${m.min_price_gel ? `ფასი <b>${m.min_price_gel} – ${m.max_total_gel} ₾</b>` : `ბიუჯეტი <b>${m.max_total_gel} ₾</b>`} · დახარჯული ${state.spent_gel} ₾${m.categories ? " · კატეგორიები: " + esc(m.categories.join(", ")) : ""}` : "მანდატი: ჯერ არ არის ხელმოწერილი";
   $("#payments").innerHTML = state.payments.length ? state.payments.slice().reverse().map(p => {
     const own = Object.values(state.shops).some(s=>s.iban===p.payee_iban);
     return `<div style="margin:4px 0;font-size:13px"><span class="code">${esc(p.payId)}</span> · ${esc(p.amount_gel)} ₾ → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${esc(p.status)}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
@@ -152,10 +152,9 @@ function renderApproval(a){
     div.className="card approval intent";
     div.innerHTML=`<h3>✍️ მანდატის ხელმოწერა (Intent Mandate)</h3>
       <div class="kv"><div>რა</div><div>${esc(c.item_description)}</div>
-      <div>მაქს. ბიუჯეტი</div><div><b>${c.max_total_gel} ₾</b></div>
-      <div>კატეგორიები</div><div>${esc(c.categories.join(", "))}</div>
-      <div>მაღაზიები</div><div>${esc(c.allowed_shops.join(", "))}</div>
-      <div>ვადა</div><div>${new Date(c.expires_at*1000).toLocaleString()}</div></div>
+      ${c.min_price_gel ? `<div>ფასი</div><div><b>${c.min_price_gel} – ${c.max_total_gel} ₾</b></div>` : `<div>მაქს. ბიუჯეტი</div><div><b>${c.max_total_gel} ₾</b></div>`}
+      ${c.categories ? `<div>კატეგორიები</div><div>${esc(c.categories.join(", "))}</div>` : ""}
+</div>
       <div class="sys" style="text-align:left;margin-top:6px">ეს ბარათი შექმნა მცველმა სტრუქტურირებული მონაცემებიდან, არა აგენტის ტექსტიდან.</div>
       <div class="actions"><button class="green">ხელმოწერა</button><button class="ghost">უარყოფა</button></div>`;
   } else {
