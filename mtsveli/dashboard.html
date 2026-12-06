@@ -2,7 +2,7 @@
 <html lang="ka" data-theme="dark">
 <head>
 <meta charset="utf-8">
-<title>Mtsveli · მცველი</title>
+<title>Halo</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -525,7 +525,7 @@ mark{background:var(--blocked-solid);color:#fff;border-radius:4px;padding:0 3px}
 <body data-view="chat">
 
 <aside class="sidebar">
-  <a class="brand" href="#/chat" aria-label="Mtsveli"><svg viewBox="0 0 34 34" width="36" height="36" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#1B2233"/><circle cx="17" cy="17" r="9" fill="none" stroke="#4D7CFF" stroke-width="3.2"/><circle cx="17" cy="17" r="3" fill="#F6F5F0"/></svg><span><span class="brand-name">მცველი</span><span class="brand-sub">აგენტი იხდის, მცველი ამოწმებს</span></span></a>
+  <a class="brand" href="#/chat" aria-label="Halo"><svg viewBox="0 0 34 34" width="36" height="36" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#1B2233"/><circle cx="17" cy="17" r="9" fill="none" stroke="#4D7CFF" stroke-width="3.2"/><circle cx="17" cy="17" r="3" fill="#F6F5F0"/></svg><span><span class="brand-name">Halo</span><span class="brand-sub">აგენტი იხდის, Halo ამოწმებს</span></span></a>
   <button id="reset" type="button" title="New conversation"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> ახალი მოთხოვნა</button>
   <nav class="nav" aria-label="Main">
     <span class="halo-overline">მენიუ</span>
@@ -552,7 +552,7 @@ mark{background:var(--blocked-solid);color:#fff;border-radius:4px;padding:0 3px}
         <input id="input" placeholder="მიყიდე უსადენო ყურსასმენები 300 ლარამდე" autocomplete="off" aria-label="შეტყობინება აგენტს">
         <button id="send" type="button" aria-label="გაგზავნა"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
       </div>
-      <div class="composer-note">მცველი ბრძანებებს იღებს მხოლოდ შენგან, არასდროს მაღაზიის ტექსტიდან. ყველა გადახდა მოწმდება შენს მანდატთან.</div>
+      <div class="composer-note">Halo ბრძანებებს იღებს მხოლოდ შენგან, არასდროს მაღაზიის ტექსტიდან. ყველა გადახდა მოწმდება შენს მანდატთან.</div>
     </div>
   </section>
 
@@ -655,7 +655,7 @@ function renderApproval(a){
       ${c.min_price_gel ? `<div>ფასი</div><div class="halo-money">${c.min_price_gel} – ${c.max_total_gel} ₾</div>` : `<div>მაქს. ბიუჯეტი</div><div class="halo-money">${c.max_total_gel} ₾</div>`}
       ${c.categories ? `<div>კატეგორიები</div><div>${esc(c.categories.join(", "))}</div>` : ""}
 </div>
-      <div class="sys" style="text-align:left;margin-top:6px">ეს ბარათი შექმნა მცველმა სტრუქტურირებული მონაცემებიდან, არა აგენტის ტექსტიდან.</div>
+      <div class="sys" style="text-align:left;margin-top:6px">ეს ბარათი შექმნა Halo-მ სტრუქტურირებული მონაცემებიდან, არა აგენტის ტექსტიდან.</div>
       <div class="actions"><button class="green"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> ხელმოწერა · <span class="halo-money">${c.max_total_gel} ₾</span></button><button class="ghost">უარყოფა</button></div>`;
   } else {
     div.className="card approval";
@@ -720,7 +720,7 @@ es.onmessage=e=>{
   else if(m.kind==="inbound") renderInbound(m.data);
   else if(m.kind==="approval_request") renderApproval(m.data);
   else if(m.kind==="reset") clearPanels();
-  else if(m.kind==="approval_done"){ const el=document.getElementById(m.data.id); if(el){ el.querySelectorAll("button").forEach(b=>b.remove()); el.insertAdjacentHTML("beforeend",`<div class="${m.data.approved?'ok':'bad'}">${m.data.approved?'✓ დადასტურდა':'✗ უარყოფილია'}</div>`); moveLoader(m.data.approved?(el.classList.contains("intent")?"მანდატი ხელმოწერილია · ვეძებ და ვადარებ პროდუქტებს…":"დადასტურდა · მცველი ამოწმებს და იხდის…"):"აგენტი ასრულებს…");} }
+  else if(m.kind==="approval_done"){ const el=document.getElementById(m.data.id); if(el){ el.querySelectorAll("button").forEach(b=>b.remove()); el.insertAdjacentHTML("beforeend",`<div class="${m.data.approved?'ok':'bad'}">${m.data.approved?'✓ დადასტურდა':'✗ უარყოფილია'}</div>`); moveLoader(m.data.approved?(el.classList.contains("intent")?"მანდატი ხელმოწერილია · ვეძებ და ვადარებ პროდუქტებს…":"დადასტურდა · Halo ამოწმებს და იხდის…"):"აგენტი ასრულებს…");} }
   if(["audit","state"].includes(m.kind)){ clearTimeout(reloadTimer); reloadTimer=setTimeout(loadState,250); }
 };
 

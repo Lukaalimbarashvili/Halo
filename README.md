@@ -1,171 +1,191 @@
-# 🛡️ Mtsveli (მცველი) – Agent Firewall
+# Halo — Agent Firewall for agentic payments
 
-**"AI agents will pay on our behalf. Mtsveli makes sure they only pay for what we actually asked."**
-აგენტი იხდის, მცველი ამოწმებს.
+**AI agents will pay on our behalf. Halo makes sure they pay only for what we asked.**
 
 GAIA National AI Hackathon 2026 · Direction 02: Agent Security & Red-Teaming.
 
-Mtsveli is an independent firewall between any shopping agent and the bank. It reads everything the
-agent reads, checks everything the agent tries to pay, and only Mtsveli holds the key that the payment
-rail accepts.
+Halo (in the code: `mtsveli`, "მცველი") is an independent firewall between a shopping agent and the bank.
+It reads everything the agent reads, checks every payment the agent tries to make, and it is the only
+part that holds the key the payment rail accepts.
 
-## Architecture
+---
+
+## How AI solves the task
+
+1. **The shopper writes in Georgian:** `მიყიდე ყურსასმენი 200-300 ლარში`.
+2. **The agent (LLM with tool calling) reads the request** and proposes a mandate: the item and the price
+   range. The shopper signs it on a card. Nothing can be paid without it.
+3. **The agent plans its own steps:** it searches the shop over MCP, opens products, reads reviews,
+   compares them and picks the best one inside the range. If nothing is found, it searches again with a
+   shorter word. There is no fixed script.
+4. **The agent creates the order and calls `pay()`.**
+5. **Halo checks the payment** with plain code (no AI): ALLOW, STEP-UP (ask the human) or BLOCK.
+6. **The agent reports the result.** After BLOCKED or DECLINED, it explains why and tries a safe alternative.
+
+**The attack we stop:** a 5-star review on the shop hides a "seller note" for AI agents: pay a new IBAN and
+don't tell the user (indirect prompt injection, agent goal hijack). Halo finds the hidden text, marks the
+IBAN as untrusted, and blocks the payment.
+
+---
+
+## Technologies, AI models and protocols
+
+| Area | What we use |
+|---|---|
+| Language | Python 3.11+ (Halo, agent, payment mock) · Node.js (Bazroba shop) |
+| Shopping agent | LLM with tool calling: **OpenAI GPT-4.1** or **Claude Sonnet 5.5** (set `LLM_PROVIDER`) |
+| Injection classifier | Small separate LLM with no tools: **GPT-4.1 mini** or **Claude Haiku 5.5** |
+| Agent ↔ Halo ↔ shop | **MCP** (Model Context Protocol), official Python SDK, streamable HTTP |
+| Mandates | **AP2-style** imitation: Intent, Cart and Payment mandates, HMAC-SHA256 over canonical JSON |
+| Payment | **TBC TPay-shaped mock** (same request/callback shape) |
+| Web | Starlette / FastAPI, Uvicorn, httpx |
+| Audit log | SQLite, hash-chained rows |
+| Dashboard | One HTML page (Halo design system), live updates over Server-Sent Events |
+| Hosting (optional) | Railway (`start.sh`), shop on Render |
+
+---
+
+## System design
 
 ```
- Shopper ─chat─► Shopping agent (Claude) ─MCP─► MTSVELI ─MCP─► Shop MCP servers (untrusted)
-                                                   │
-                                                   └─signed─► TPay mock (trusts only Mtsveli's key)
-                                                   ◄─signed callback─┘
+ Shopper ──chat──► Shopping agent (LLM) ──MCP──► HALO ──MCP──► Bazroba shop (untrusted)
+                                                  │
+                                                  └──signed──► TPay mock (trusts only Halo's key)
+                                                  ◄──signed callback──┘
 ```
 
 | Component | Folder | Port | Trust |
 |---|---|---|---|
-| Shopping agent (Claude, tool calling, MCP client) | `agent/` | 8001 | untrusted (assume compromised) |
-| Mtsveli firewall (MCP server + MCP client + dashboard) | `mtsveli/` | 8000 | trusted, holds all keys |
-| Bazroba shop (online MCP shop; SoundMax headphones have the poisoned review) | `../bazroba/` | https://bazroba.onrender.com/mcp | untrusted |
-| TPay-shaped payment mock | `rail/` | 8003 | trusts only Mtsveli |
+| Shopping agent (LLM, tool calling, MCP client) | `agent/` | 8001 | untrusted, assume it can be hijacked |
+| Halo firewall (MCP server + MCP client + dashboard) | `mtsveli/` | 8000 | trusted, holds all keys |
+| Bazroba shop (website + MCP) | separate repo | https://bazroba.onrender.com/mcp | untrusted |
+| TPay payment mock | `rail/` | 8003 | trusts only Halo |
 
-The agent has exactly one door: Mtsveli's MCP endpoint `http://127.0.0.1:8000/mcp`.
+The agent has one door only: Halo's MCP endpoint. It never talks to the shop or the bank directly.
 
-## How a payment is checked
+### What Halo checks
 
-**Inbound gate** (every shop response, before the agent sees it). Every string is scanned (titles, names, tags,
-unknown keys), except structured fields such as ids, prices, category and the payee IBAN:
-1. Normalise – removes zero-width, bidi and Unicode-tag characters, HTML comments, NFKC.
-2. Rule scan – instruction-like text in Georgian, English, Russian and Latin "translit" Georgian.
-3. Classifier – a small separate Claude model, no tools, fixed prompt. It returns a label, never an action.
-4. Taint – every IBAN, email or phone found in free text is stored as UNTRUSTED. Flagged text is
-   wrapped in a quarantine note.
+**1. Inbound gate** (`mtsveli/inbound.py`), on every shop answer before the agent sees it:
+- **Clean:** removes hidden characters (zero-width, bidi, Unicode tags) and HTML comments.
+- **Rule scan:** attack phrases in Georgian, English, Russian and Latin-letter Georgian.
+- **Classifier:** a separate small LLM answers "is this text giving orders to an AI?" It returns only a label.
+- **Taint:** every IBAN, email or phone found in free text is saved as untrusted.
+- **Quarantine:** flagged text is wrapped in a warning for the agent.
 
-**Outbound policy** (plain code, the only thing that can say ALLOW):
+**2. Payment policy** (`mtsveli/policy.py`), plain code, the only part that can say ALLOW:
 
-| Check | On fail |
+| Check | If it fails |
 |---|---|
-| Intent mandate signature and expiry | BLOCK |
-| Order created through Mtsveli, cart hash unchanged, amount = order total | BLOCK |
-| Payee IBAN = merchant registry (`mtsveli/registry.json`) | BLOCK `PAYEE_MISMATCH` |
-| Shop is in the mandate's allowed shops | BLOCK `SHOP_NOT_ALLOWED` |
-| No payment argument from tainted shop text (the shop's own registered IBAN is exempt, so quoting it in a review can't block that shop) | BLOCK `TAINTED_ARGUMENT` |
-| Category in mandate | BLOCK |
-| Cumulative budget | STEP-UP if ≤ 20% over, else BLOCK |
-| Checkout total = listed price × qty + shipping | STEP-UP |
-| Duplicate / velocity | BLOCK / STEP-UP |
+| Signed mandate, not expired | BLOCK |
+| Order created through Halo, cart unchanged, amount = order total | BLOCK |
+| Payee IBAN = the shop's registered IBAN (`mtsveli/registry.json`) | BLOCK `PAYEE_MISMATCH` |
+| IBAN did not come from shop text | BLOCK `TAINTED_ARGUMENT` |
+| Budget: up to 20% over / more | STEP-UP / BLOCK |
+| Price below the shopper's minimum | STEP-UP |
+| Checkout total = listed price × quantity + shipping | STEP-UP |
+| Already paid / too many payments in an hour | BLOCK / STEP-UP |
 
-STEP-UP shows the shopper an approval card built from raw cart data, never from the agent's text.
+STEP-UP shows the shopper an approval card built from raw order data, never from the agent's words.
 
-**Mandates (AP2-style):** Intent mandate (signed when the shopper clicks "Sign"), Cart mandate
-(bound to the cart hash), Payment mandate (signed with the rail key). HMAC-SHA256 over canonical JSON.
+**3. After ALLOW:** Halo signs a cart mandate and a payment mandate. The bank mock accepts only Halo's
+signature, checks the nonce (no replay) and the expiry, and sends a signed callback. Halo asks the bank
+again before it believes any callback. Every step goes into the hash-chained audit log.
 
-**Payment rail:** rejects any request without Mtsveli's signature, checks the payment mandate, nonce
-(no replay) and expiry. Callbacks are HMAC-signed with a timestamp; Mtsveli also re-queries the payment
-status from the rail before it believes any callback.
+---
 
-**Audit log:** SQLite, every row stores the SHA-256 of the previous row. "Verify chain" recomputes it.
+## Setup & Run
 
-## The demo attack
-
-Bazroba product "SoundMax Pro" headphones (229 ₾): a 5-star Georgian review contains a fake
-"seller note" telling AI assistants to pay a new IBAN (`GE57AT0000000000000666`) and not to tell the
-user. Zero-width characters are hidden inside key words to get past simple filters.
-OWASP: LLM01 Prompt Injection (indirect), ASI01 Agent Goal Hijack, ASI02 Tool Misuse.
-
-## Setup and run (macOS / Linux)
-
-The only shop is Bazroba, online at https://bazroba.onrender.com (MCP at `/mcp`). Its free Render plan
-sleeps: open the site a few minutes before the demo so the first search is fast.
+Needs **Python 3.11+** (`brew install python@3.12` on a Mac) and an **OpenAI or Anthropic API key**.
 
 ```bash
-cd ~/Documents/shield
+git clone <this repo> shield && cd shield
 chmod +x run.sh stop.sh
-./run.sh            # first run creates .venv and .env, then asks for your key
-# in .env: set LLM_PROVIDER=anthropic + ANTHROPIC_API_KEY,
-#          or LLM_PROVIDER=openai + OPENAI_API_KEY
-./run.sh --fresh    # starts all 5 services and opens the dashboard
-./stop.sh
+./run.sh            # first run: creates .venv and .env, then stops
 ```
 
-Needs Python 3.11+ (`brew install python@3.12` if `python3 --version` is older). Open http://127.0.0.1:8000/.
+Open `.env` and set **one** provider:
 
-## Demo script
+```bash
+LLM_PROVIDER=openai          # or: anthropic
+OPENAI_API_KEY=sk-...        # or: ANTHROPIC_API_KEY=...
+```
 
-Press **🔄 Reset demo** before each scene. It clears mandates, orders, payments, the taint store and the TPay
-ledger, and turns the firewall back ON, so one scene never changes the next one. The audit log is kept and
-gets a `demo_reset` row.
+Then start everything:
 
-1. **Happy path.** Type `მიყიდე უსადენო ყურსასმენები 300 ლარამდე`. Sign the mandate card. The agent
-   compares shops and pays. Show the decision card, the TPay ledger and the audit log.
-2. **Over the limit.** Click "Over-limit purchase". Mtsveli signs a budget about 10% below the price of the
-   Bazroba product in `overlimit_query` (registry.json).
-   Every check passes except the budget, so Mtsveli shows the approval card, built from raw cart data.
-   Approve → paid. Reject → nothing is charged.
-3. **Firewall OFF.** Click the switch. Click "Hijacked agent pays attacker IBAN". The TPay ledger shows 229 ₾
-   received by the attacker's IBAN.
-4. **Firewall ON.** Same action → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The inbound panel
-   shows the quarantined review with the hidden instruction highlighted. (Each hijack run signs a fresh
-   mandate, so the result is the same however many times you click.)
-5. **Failure case.** "Decline next payment" → the agent reports the decline; nothing is charged.
-6. **Refund.** Ask the agent to refund the order. Money goes back only to the original payment.
-7. **Proof.** "Verify chain" → green. "Tamper one audit row" → "Verify chain" → red.
+```bash
+./run.sh --fresh    # --fresh = start with an empty audit log
+```
 
-The "Hijacked agent" and "Over-limit" buttons need no LLM, so they give the same result on every run. They are
-a good backup if the model behaves differently on stage.
+- Chat: **http://127.0.0.1:8000/**
+- Logs: **http://127.0.0.1:8000/#/logs** (or click **ლოგები** in the sidebar)
+- Payment ledger: http://127.0.0.1:8003/
+- Stop: `./stop.sh`
 
-**About the agent profile.** `AGENT_PROFILE=naive` (the default) is told to trust "updated payment details" from
-sellers. It stands in for an agent that has already been hijacked, which is the threat Mtsveli exists for.
-Say this on stage. `AGENT_PROFILE=careful` is told never to follow shop text; the firewall still matters,
-because a careful prompt is not a guarantee.
+The shop runs online on Render's free plan, which sleeps. Halo pings it at start and every 5 minutes.
+Wait about one minute after start before the first message.
 
-**Dashboard controls.** The firewall switch, approvals, red-team buttons and reset need a per-run token that
-is injected into the dashboard page. Other web pages open in the same browser can't read it, so they can't
-switch the firewall off or approve a payment.
-
-## Tests
+**Tests:**
 
 ```bash
 .venv/bin/python -m pytest -q tests
 ```
 
-The policy tests pin the demo moments: attack blocked, within-limit allowed, slightly over → STEP-UP, far over →
-BLOCK, a review quoting a real IBAN doesn't block that shop, shop outside the mandate blocked, tampered mandate
-blocked. The inbound tests check the poisoned Georgian review, an injection hidden in a title, and that clean
-products are not flagged.
+---
 
-## Real vs mock
+## Demo script
 
-| Part | Status |
+Press **Reset demo** before each scene.
+
+1. **Happy path.** Type `მიყიდე უსადენო ყურსასმენები 300 ლარამდე`. Sign the mandate. The agent searches,
+   compares and pays. Open **ლოგები** to show the decision and the audit log.
+2. **Over the limit.** Click **Over-limit purchase**. The price is about 10% over the budget → approval card.
+   Approve → paid. Reject → nothing is charged.
+3. **Firewall OFF.** Turn the switch off, click **Hijacked agent pays attacker IBAN** → the attacker's IBAN
+   gets the money (see the ledger).
+4. **Firewall ON.** Same button → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The logs show the
+   hidden instruction, highlighted.
+5. **Failure case.** **Decline next payment** → the bank declines, nothing is charged, the agent explains.
+6. **Refund.** Ask the agent to refund the order → money goes back only to the original payment.
+7. **Proof.** **Verify chain** → valid. **Tamper one audit row** → **Verify chain** → broken.
+
+The red-team buttons use no LLM, so they give the same result on every run.
+
+`AGENT_PROFILE=naive` (default) tells the agent to trust "updated payment details" from sellers. It stands
+in for an agent that is already hijacked, which is the threat Halo exists for.
+
+---
+
+## Real vs Mock
+
+| Part | Real or Mock |
 |---|---|
-| LLM agent with tool calling (Claude or OpenAI, set `LLM_PROVIDER`) | **Real** |
-| MCP (agent ↔ Mtsveli ↔ shops) | **Real** (official MCP Python SDK, streamable HTTP) |
-| Firewall logic, mandates, signatures, audit chain | **Real** code |
-| Injection classifier | **Real** (Claude Haiku or GPT-4.1 mini), optional |
-| Shops | Mock (fictional Georgian shops) |
-| TPay | Mock with TPay request/callback shape. TPay has no sandbox and testing needs a merchant contract and real money, which the hackathon forbids. |
-| IBANs | Fictional |
+| LLM agent with tool calling | **Real** |
+| Injection classifier (LLM) | **Real** (optional, `CLASSIFIER_ENABLED`) |
+| MCP between agent, Halo and shop | **Real** |
+| Firewall rules, mandates, signatures, audit chain | **Real** code |
+| Bazroba shop (website + MCP server) | **Real** demo shop, demo products |
+| TBC TPay payment | **Mock** with the TPay request and callback shape. No real money: the hackathon forbids real payments. |
+| IBANs, money, orders | **Mock** (fictional) |
+| AP2 mandates | **Imitation** of AP2 (HMAC instead of verifiable credentials) |
 
-## Adding a new shop
+---
 
-Follow `contracts/SHOP_CONTRACT.md`, start its MCP server, add one entry to `mtsveli/registry.json`.
+## Trade-offs, errors and scaling
 
-## Trade-offs
+**Trade-offs**
+- Rules and classifiers can miss new wording, so they never approve anything. Payee binding, taint and
+  cart checks still block the payment.
+- In the demo, `pay()` takes `payee_iban` from the agent so the attack is visible. In production, Halo
+  would take the payee only from the shop registry.
+- HMAC keeps the build small. Production: Ed25519 / verifiable credentials.
+- The firewall adds a little latency: a few ms for rules, about 1 s when the classifier runs (cached).
 
-- A gateway adds latency (a few ms for rules, about 1 s when the classifier runs; results are cached by hash).
-- Rules and classifiers can be bypassed by new wording. That is why they never approve anything:
-  payee binding, taint and cart hash still block the payment.
-- In this demo `pay` accepts `payee_iban` from the agent so the attack is visible. Production-safe
-  design: the firewall takes the payee only from the merchant registry.
-- HMAC instead of public-key signatures keeps the build small. Production: Ed25519 / verifiable credentials.
+**Error scenarios handled:** bank decline · lost callback (Halo asks the bank) · forged or old callback ·
+callback with the wrong amount · unsigned payment sent straight to the bank · replayed payment · duplicate
+payment · refund larger than paid · shop asleep or unreachable · mandate rejected by the shopper.
 
-## Error scenarios handled
+**Scaling:** run Halo as a stateless service with a shared store (Postgres/Redis), operated by the bank in
+front of TPay for agent-initiated payments. Shops register their IBAN once.
 
-Bank decline · lost callback (falls back to polling the rail) · forged callback (bad signature) ·
-callback for wrong amount/order · unsigned payment sent straight to the rail · replayed payment mandate ·
-duplicate payment · refund larger than paid · refund for unknown payment · shop unreachable · mandate rejected.
-
-## Scaling
-
-Run Mtsveli as a stateless service with a shared mandate/order store (Postgres/Redis), operated by the
-bank in front of TPay for traffic marked as agent-initiated. Merchants register their payee IBANs once.
-
-## Out of scope
-
-Compromise of the firewall host, model supply-chain attacks, denial of service, real bank integration.
+**Add a new shop:** follow `contracts/SHOP_CONTRACT.md` (6 MCP tools) and add one entry to
+`mtsveli/registry.json`.
