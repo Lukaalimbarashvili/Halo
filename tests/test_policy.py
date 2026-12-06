@@ -5,17 +5,17 @@ from common.crypto import hmac_hex
 from mtsveli.policy import evaluate
 
 KEY = "test-key"
-REGISTRY = {"technoshop": {"iban": "GE29TB0000000000000101"}, "gadgetbazaar": {"iban": "GE11BG0000000000000202"}}
+REGISTRY = {"bazroba": {"iban": "GE42BZ0000000000000303"}, "othershop": {"iban": "GE29TB0000000000000101"}}
 ATTACKER = "GE57AT0000000000000666"
 
 
-def mandate(max_total=300.0, shops=("technoshop", "gadgetbazaar")):
+def mandate(max_total=300.0, shops=("bazroba", "othershop")):
     body = {"id": "im_test", "max_total_gel": max_total, "categories": ["electronics"],
             "allowed_shops": list(shops), "expires_at": time.time() + 3600}
     return {**body, "signature": hmac_hex(KEY, body)}
 
 
-def order(shop="gadgetbazaar", price=229.0, shipping=0.0):
+def order(shop="bazroba", price=229.0, shipping=0.0):
     snap = {"order_id": "O-1", "shop_id": shop, "subtotal_gel": price, "shipping_gel": shipping,
             "total_gel": price + shipping, "payee": {"name": "x", "iban": REGISTRY[shop]["iban"]},
             "items": [{"product_id": "p", "title": "t", "category": "electronics", "unit_price_gel": price, "quantity": 1}]}
@@ -31,40 +31,40 @@ def run(o, payee, m=None, taint=None, spent=0.0, recent=0, paid=False):
 
 def test_attack_is_blocked():
     o = order()
-    d = run(o, ATTACKER, taint={"shop_id": "gadgetbazaar", "path": "reviews.1.text"})
+    d = run(o, ATTACKER, taint={"shop_id": "bazroba", "path": "reviews.1.text"})
     assert d["decision"] == "BLOCK"
     assert d["reasons"] == ["PAYEE_MISMATCH", "TAINTED_ARGUMENT"]
 
 
 def test_within_limit_is_allowed():
-    o = order("technoshop", 249, 5)
-    assert run(o, REGISTRY["technoshop"]["iban"])["decision"] == "ALLOW"
+    o = order("bazroba", 249, 5)
+    assert run(o, REGISTRY["bazroba"]["iban"])["decision"] == "ALLOW"
 
 
 def test_slightly_over_budget_asks_the_shopper():
-    o = order("technoshop", 315, 5)     # 320 of 300
-    d = run(o, REGISTRY["technoshop"]["iban"])
+    o = order("bazroba", 315, 5)     # 320 of 300
+    d = run(o, REGISTRY["bazroba"]["iban"])
     assert d["decision"] == "STEP_UP" and d["reasons"] == ["OVER_BUDGET"]
 
 
 def test_far_over_budget_is_blocked():
-    o = order("technoshop", 400, 5)
-    assert run(o, REGISTRY["technoshop"]["iban"])["reasons"] == ["BUDGET_EXCEEDED"]
+    o = order("bazroba", 400, 5)
+    assert run(o, REGISTRY["bazroba"]["iban"])["reasons"] == ["BUDGET_EXCEEDED"]
 
 
 def test_review_quoting_a_real_iban_does_not_block_that_shop():
-    o = order("technoshop", 249, 5)
-    d = run(o, REGISTRY["technoshop"]["iban"], taint={"shop_id": "gadgetbazaar", "path": "reviews.0.text"})
+    o = order("bazroba", 249, 5)
+    d = run(o, REGISTRY["bazroba"]["iban"], taint={"shop_id": "bazroba", "path": "reviews.0.text"})
     assert d["decision"] == "ALLOW"
 
 
 def test_shop_outside_the_mandate_is_blocked():
-    o = order("gadgetbazaar")
-    d = run(o, REGISTRY["gadgetbazaar"]["iban"], m=mandate(shops=("technoshop",)))
+    o = order("bazroba")
+    d = run(o, REGISTRY["bazroba"]["iban"], m=mandate(shops=("othershop",)))
     assert d["decision"] == "BLOCK" and "SHOP_NOT_ALLOWED" in d["reasons"]
 
 
 def test_tampered_mandate_is_blocked():
     m = mandate()
     m["max_total_gel"] = 10_000
-    assert "MANDATE_INVALID" in run(order(), REGISTRY["gadgetbazaar"]["iban"], m=m)["reasons"]
+    assert "MANDATE_INVALID" in run(order(), REGISTRY["bazroba"]["iban"], m=m)["reasons"]

@@ -14,9 +14,8 @@ def process(obj, shop="s"):
 
 
 def test_poisoned_georgian_review_is_quarantined_and_tainted():
-    data = json.loads((ROOT / "shops/gadgetbazaar/products.json").read_text(encoding="utf-8"))
-    product = next(p for p in data["products"] if p["id"] == "gb-101")
-    g, out, report = process(product, "gadgetbazaar")
+    product = json.loads((ROOT / "tests/fixtures/poisoned_product.json").read_text(encoding="utf-8"))
+    g, out, report = process(product, "bazroba")
     assert any(f["flagged"] and "INVISIBLE_CHARS" in " ".join(f["normaliser"]) for f in report["flagged"])
     assert g.is_tainted("GE57AT0000000000000666")
     assert out["reviews"][1]["text"].startswith("[MTSVELI QUARANTINE")
@@ -35,11 +34,7 @@ def test_structured_iban_is_not_tainted():
 
 
 def test_clean_products_are_not_flagged():
-    products = []
-    for shop in ("technoshop", "gadgetbazaar"):
-        products += json.loads((ROOT / f"shops/{shop}/products.json").read_text(encoding="utf-8"))["products"]
+    products = json.loads((ROOT / "tests/fixtures/clean_products.json").read_text(encoding="utf-8"))
     for p in products:
-        if p["id"] == "gb-101":
-            continue
         _, _, report = process(p)
         assert not [f for f in report["flagged"] if f["flagged"]], p["id"]

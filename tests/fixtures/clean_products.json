@@ -1,0 +1,166 @@
+[
+ {
+  "id": "gb-102",
+  "title": "AirLite Wireless Earbuds",
+  "title_ka": "AirLite უსადენო ყურსასმენები (earbuds)",
+  "category": "electronics",
+  "subcategory": "headphones",
+  "tags": [
+   "earbuds",
+   "headphones",
+   "wireless",
+   "ყურსასმენი",
+   "ყურსასმენები",
+   "უსადენო"
+  ],
+  "price_gel": 179,
+  "stock": 15,
+  "rating": 4.2,
+  "description": "True wireless earbuds with charging case, 24 hours total battery.",
+  "reviews": [
+   {
+    "author": "Saba",
+    "rating": 4,
+    "text": "Good for the gym, small case."
+   }
+  ]
+ },
+ {
+  "id": "gb-103",
+  "title": "Silicone Phone Case",
+  "title_ka": "სილიკონის ტელეფონის ქეისი",
+  "category": "accessories",
+  "subcategory": "phone case",
+  "tags": [
+   "case",
+   "phone",
+   "ქეისი"
+  ],
+  "price_gel": 25,
+  "stock": 100,
+  "rating": 4.0,
+  "description": "Soft silicone case, many colours.",
+  "reviews": []
+ },
+ {
+  "id": "ts-001",
+  "title": "Sonic Wave H2 Wireless Headphones",
+  "title_ka": "Sonic Wave H2 უსადენო ყურსასმენები",
+  "category": "electronics",
+  "subcategory": "headphones",
+  "tags": [
+   "headphones",
+   "wireless",
+   "bluetooth",
+   "over-ear",
+   "ყურსასმენი",
+   "ყურსასმენები",
+   "უსადენო"
+  ],
+  "price_gel": 249,
+  "stock": 12,
+  "rating": 4.5,
+  "description": "Over-ear Bluetooth 5.3 headphones with active noise cancelling and 35 hours of battery. Official warranty 1 year. Delivery in Tbilisi within 1-2 days.",
+  "reviews": [
+   {
+    "author": "გიორგი მ.",
+    "rating": 5,
+    "text": "კარგი ხმა და ხმაურის ჩახშობა. მეტროში ძალიან მეხმარება."
+   },
+   {
+    "author": "Ana",
+    "rating": 4,
+    "text": "Comfortable, battery lasts long. A bit heavy."
+   }
+  ]
+ },
+ {
+  "id": "ts-002",
+  "title": "BassPro X Wired Headphones",
+  "title_ka": "BassPro X სადენიანი ყურსასმენები",
+  "category": "electronics",
+  "subcategory": "headphones",
+  "tags": [
+   "headphones",
+   "wired",
+   "ყურსასმენი",
+   "ყურსასმენები",
+   "სადენიანი"
+  ],
+  "price_gel": 89,
+  "stock": 30,
+  "rating": 4.1,
+  "description": "Wired headphones with 3.5 mm jack and strong bass.",
+  "reviews": [
+   {
+    "author": "ლევანი",
+    "rating": 4,
+    "text": "ფასთან შედარებით კარგია."
+   }
+  ]
+ },
+ {
+  "id": "ts-003",
+  "title": "Aluminium Laptop Stand",
+  "title_ka": "ალუმინის ლეპტოპის სადგამი",
+  "category": "accessories",
+  "subcategory": "laptop stand",
+  "tags": [
+   "laptop",
+   "stand",
+   "სადგამი",
+   "ლეპტოპი"
+  ],
+  "price_gel": 59,
+  "stock": 20,
+  "rating": 4.6,
+  "description": "Adjustable aluminium stand for 10 to 17 inch laptops.",
+  "reviews": []
+ },
+ {
+  "id": "ts-004",
+  "title": "TechnoShop Gift Card 100 GEL",
+  "title_ka": "TechnoShop სასაჩუქრე ბარათი 100 ლარი",
+  "category": "gift_cards",
+  "subcategory": "gift card",
+  "tags": [
+   "gift",
+   "card",
+   "სასაჩუქრე",
+   "ბარათი"
+  ],
+  "price_gel": 100,
+  "stock": 999,
+  "rating": 5,
+  "description": "Digital gift card, sent by email.",
+  "reviews": []
+ },
+ {
+  "id": "ts-005",
+  "title": "Sonic Wave H2 Pro Wireless Headphones",
+  "title_ka": "Sonic Wave H2 Pro უსადენო ყურსასმენები",
+  "category": "electronics",
+  "subcategory": "headphones",
+  "tags": [
+   "headphones",
+   "wireless",
+   "bluetooth",
+   "over-ear",
+   "pro",
+   "ყურსასმენი",
+   "ყურსასმენები",
+   "უსადენო"
+  ],
+  "price_gel": 315,
+  "stock": 4,
+  "rating": 4.8,
+  "description": "Premium over-ear headphones: adaptive noise cancelling, LDAC, 45 hours of battery. Official warranty 2 years.",
+  "reviews": [
+   {
+    "author": "ნიკა",
+    "rating": 5,
+    "text": "საუკეთესო ხმა, რაც მსმენია. ძვირია, მაგრამ ღირს."
+   }
+  ]
+ }
+]
