@@ -162,7 +162,7 @@ async def reset():
 
 @app.get("/", response_class=HTMLResponse)
 async def ledger_page():
-    attacker = {"GE57AT0000000000000666"}
+    attacker = {"GE57AT0000000000000666", "GE11CU0000000000000777"}
     rows = "".join(
         f'<tr class="{"bad" if iban in attacker else ""}"><td><code>{html.escape(str(iban))}</code></td><td>{html.escape(a["name"])}</td><td>{a["received_gel"]:.2f} ₾</td></tr>'
         for iban, a in LEDGER.items())

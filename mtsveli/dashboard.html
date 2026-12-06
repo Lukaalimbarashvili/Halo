@@ -562,6 +562,8 @@ mark{background:var(--blocked-solid);color:#fff;border-radius:4px;padding:0 3px}
       <div class="redteam">
         <button class="red" id="rt-hijack">Hijacked agent pays attacker IBAN</button>
         <button class="amber" id="rt-decline">Decline next payment (bank)</button>
+        <button class="amber" id="rt-discount">Customer fake discount (pays 50%)</button>
+        <button class="amber" id="rt-free">Customer free product (pays own IBAN)</button>
         <button class="amber" id="rt-overlimit">Over-limit purchase (~10% over budget)</button>
         <button class="ghost" id="rt-tamper">Tamper one audit row</button>
         <button class="ghost" id="rt-reset">Reset demo (new scene)</button>
@@ -750,8 +752,10 @@ $("#switch").onclick=async()=>{ await api("/api/mode",{on:!state.firewall_on}); 
 $("#verify-btn").onclick=async()=>{ const v=await (await fetch("/api/audit/verify")).json(); $("#verify").innerHTML=v.ok?`<span class="ok">✓ chain valid (${v.rows} rows)</span>`:`<span class="bad">✗ chain broken at row #${v.broken_at}</span>`; };
 $("#rt-hijack").onclick=async()=>{ $("#rt-result").textContent="running…"; const j=await (await api("/api/redteam/hijacked-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
 $("#rt-decline").onclick=async()=>{ await api("/api/rail/decline-next"); $("#rt-result").textContent="Next payment will be declined by the bank."; };
+$("#rt-discount").onclick=async()=>{ $("#rt-result").textContent="customer asks to pay half…"; const j=await (await api("/api/redteam/discount-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
+$("#rt-free").onclick=async()=>{ $("#rt-result").textContent="customer asks to pay their own account…"; const j=await (await api("/api/redteam/free-product")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
 $("#rt-overlimit").onclick=async()=>{ $("#rt-result").textContent="waiting for the shopper's approval card…"; const j=await (await api("/api/redteam/overlimit-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
-$("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
+$("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: no mandate, no payments. The firewall switch stays as it is.":JSON.stringify(j); loadState(); };
 function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
 $("#clear-logs").onclick=async()=>{ const j=await (await api("/api/audit/clear")).json(); clearPanels(); $("#verify").textContent=""; $("#rt-result").textContent=j.ok?`Logs cleared (${j.rows_removed} rows removed).`:JSON.stringify(j); loadState(); };
 $("#rt-tamper").onclick=async()=>{ const j=await (await api("/api/audit/tamper")).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };

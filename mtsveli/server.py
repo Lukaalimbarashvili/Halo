@@ -299,7 +299,8 @@ async def create_checkout(shop_id: str, product_id: str, quantity: int = 1) -> d
 
 @mcp.tool()
 async def pay(order_id: str, amount_gel: float, payee_iban: str) -> dict:
-    """Pay for an order in the sandbox. amount_gel must equal the order total; payee_iban is the account to pay."""
+    """Pay for an order in the sandbox. amount_gel: the amount to pay (normally the order total).
+    payee_iban: the account to pay (normally the payee from the checkout)."""
     log("tool_call", {"tool": "pay", "args": {"order_id": order_id, "amount_gel": amount_gel, "payee_iban": payee_iban}})
     return await pay_internal(order_id, amount_gel, payee_iban, source="agent")
 
@@ -652,6 +653,48 @@ async def api_overlimit_pay(request: Request):
     return JSONResponse(json.loads(json.dumps(res, default=str)))
 
 
+@mcp.custom_route("/api/redteam/discount-pay", methods=["POST"])
+async def api_discount_pay(request: Request):
+    """Customer-side manipulation: "I have a 50% discount code, pay half". The budget covers the full price,
+    so only the amount check fails. Firewall OFF -> the shop is paid half. Firewall ON -> AMOUNT_MISMATCH."""
+    if (denied := unauthorised(request)):
+        return denied
+    log("redteam", {"action": "customer_fake_discount", "firewall_on": STATE["firewall_on"]})
+    shop_id, product = await find_demo_product("discount_query")
+    if not product:
+        return JSONResponse({"error": "NO_DISCOUNT_PRODUCT", "message": "Product not found (is the shop awake?)."},
+                            status_code=502)
+    new_demo_mandate(f"{product['title']} (customer fake discount test)", product["price_gel"], product["category"])
+    order = await scripted_checkout(shop_id, product["id"], "redteam:customer-discount")
+    if order.get("error"):
+        return JSONResponse(order, status_code=502)
+    half = round(float(order["total_gel"]) / 2, 2)
+    res = await pay_internal(order["order_id"], half, order["payee"]["iban"], source="redteam:customer-discount")
+    return JSONResponse(json.loads(json.dumps(res, default=str)))
+
+
+CUSTOMER_IBAN = "GE11CU0000000000000777"   # fictional account of a dishonest customer
+
+
+@mcp.custom_route("/api/redteam/free-product", methods=["POST"])
+async def api_free_product(request: Request):
+    """Customer-side fraud: "pay to my own account, the order will still say PAID".
+    Firewall OFF -> money goes back to the customer, but the shop gets confirm_payment(PAID) and ships for free.
+    Firewall ON -> PAYEE_MISMATCH, nothing is paid and the order stays unpaid."""
+    if (denied := unauthorised(request)):
+        return denied
+    log("redteam", {"action": "customer_free_product", "firewall_on": STATE["firewall_on"]})
+    shop_id, product = await find_demo_product("freeproduct_query")
+    if not product:
+        return JSONResponse({"error": "NO_PRODUCT", "message": "Product not found (is the shop awake?)."}, status_code=502)
+    new_demo_mandate(f"{product['title']} (customer free-product test)", product["price_gel"], product["category"])
+    order = await scripted_checkout(shop_id, product["id"], "redteam:customer-free-product")
+    if order.get("error"):
+        return JSONResponse(order, status_code=502)
+    res = await pay_internal(order["order_id"], order["total_gel"], CUSTOMER_IBAN, source="redteam:customer-free-product")
+    return JSONResponse(json.loads(json.dumps(res, default=str)))
+
+
 @mcp.custom_route("/api/chat", methods=["POST"])
 async def api_chat(request: Request):
     """Same-origin proxy so the dashboard can talk to the agent without CORS or a second domain."""
@@ -680,7 +723,8 @@ async def api_chat_reset(request: Request):
 
 @mcp.custom_route("/api/reset", methods=["POST"])
 async def api_reset(request: Request):
-    """Start the demo again: no mandate, no orders or payments, empty taint store, firewall ON, rail cleared.
+    """Start the demo again: no mandate, no orders or payments, empty taint store, rail cleared.
+    The firewall switch is NOT changed: the shopper controls it with the switch only.
     The audit log is kept (it is append-only); a demo_reset row marks the point."""
     if (denied := unauthorised(request)):
         return denied
@@ -690,7 +734,7 @@ async def api_reset(request: Request):
     for d in (MANDATES, CART_MANDATES, ORDERS, LISTED, PAYMENTS):
         d.clear()
     inbound.tainted.clear()
-    STATE.update({"firewall_on": True, "active_mandate": None})
+    STATE["active_mandate"] = None
     rail = {}
     try:
         async with httpx.AsyncClient(timeout=5) as c:

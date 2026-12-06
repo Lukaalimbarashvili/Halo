@@ -5,6 +5,8 @@
     "site_url": "https://bazroba.onrender.com/",
     "iban": "GE42BZ0000000000000303",
     "redteam_query": "SoundMax",
-    "overlimit_query": "Xiaomi Watch"
+    "overlimit_query": "Xiaomi Watch",
+    "discount_query": "iPhone 15 Pro",
+    "freeproduct_query": "Sony WH-1000XM5"
   }
 }
