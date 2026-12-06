@@ -1,111 +1,605 @@
 <!doctype html>
-<html lang="ka">
+<html lang="ka" data-theme="dark">
 <head>
 <meta charset="utf-8">
 <title>Mtsveli · მცველი</title>
 <meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&family=Noto+Sans+Georgian:wght@400..700&display=swap" rel="stylesheet">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='8' fill='%230B0D12'/%3E%3Ccircle cx='17' cy='17' r='9' fill='none' stroke='%234D7CFF' stroke-width='3.6'/%3E%3Ccircle cx='17' cy='17' r='3.4' fill='%23F6F5F0'/%3E%3C/svg%3E">
 <style>
-:root{--bg:#0f1115;--panel:#171a21;--line:#262a33;--text:#e7e9ee;--muted:#8b93a3;--green:#2fbf71;--amber:#f0b429;--red:#ef4b4b;--blue:#4c8dff}
-*{box-sizing:border-box}
-body{margin:0;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;background:var(--bg);color:var(--text);font-size:15px}
-header{display:flex;align-items:center;gap:18px;padding:12px 20px;border-bottom:1px solid var(--line);background:#12151b}
-header h1{font-size:20px;margin:0}
-header .sub{color:var(--muted);font-size:13px}
-header .links{margin-left:auto;display:flex;gap:12px;font-size:13px}
-a{color:var(--blue);text-decoration:none}
-.switch{display:flex;align-items:center;gap:10px;padding:6px 14px;border-radius:999px;border:1px solid var(--line);cursor:pointer;user-select:none;font-weight:700}
-.switch.on{background:rgba(47,191,113,.12);border-color:var(--green);color:var(--green)}
-.switch.off{background:rgba(239,75,75,.12);border-color:var(--red);color:var(--red)}
-main{display:grid;grid-template-columns:minmax(380px,1fr) minmax(460px,1.15fr);height:calc(100vh - 57px)}
-section{overflow:auto;padding:16px}
-#left{border-right:1px solid var(--line);display:flex;flex-direction:column;padding:0}
-#chat{flex:1;overflow:auto;padding:16px}
-.msg{max-width:90%;margin:8px 0;padding:10px 14px;border-radius:14px;white-space:pre-wrap;line-height:1.45}
-.user{margin-left:auto;background:var(--blue);color:#fff;border-bottom-right-radius:4px}
-.bot{background:var(--panel);border:1px solid var(--line);border-bottom-left-radius:4px}
-.sys{color:var(--muted);font-size:13px;text-align:center}
-details.trace{font-size:12px;color:var(--muted);margin:2px 0 10px}
-details.trace pre{white-space:pre-wrap;word-break:break-word;background:#0b0d11;padding:8px;border-radius:8px;max-height:260px;overflow:auto}
-#composer{display:flex;gap:8px;padding:12px;border-top:1px solid var(--line)}
-#composer input{flex:1;background:var(--panel);border:1px solid var(--line);color:var(--text);border-radius:10px;padding:12px;font-size:15px}
-button{background:var(--blue);color:#fff;border:0;border-radius:10px;padding:10px 14px;font-weight:600;cursor:pointer;font-size:14px}
-button.ghost{background:transparent;border:1px solid var(--line);color:var(--text)}
-button.red{background:var(--red)} button.green{background:var(--green)} button.amber{background:var(--amber);color:#111}
-button:disabled{opacity:.5;cursor:default}
-.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:12px 14px;margin:10px 0}
-.card h3{margin:0 0 8px;font-size:15px}
-.kv{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:14px}
-.kv div:nth-child(odd){color:var(--muted)}
-.approval{border:2px solid var(--amber)}
-.approval.intent{border-color:var(--blue)}
-.actions{display:flex;gap:8px;margin-top:10px}
-.pill{display:inline-block;padding:2px 9px;border-radius:999px;font-size:12px;font-weight:700}
-.ALLOW{background:rgba(47,191,113,.15);color:var(--green)} .STEP_UP{background:rgba(240,180,41,.15);color:var(--amber)} .BLOCK{background:rgba(239,75,75,.15);color:var(--red)}
-.code{font-family:ui-monospace,Menlo,monospace;font-size:12px}
-.bad{color:var(--red)} .ok{color:var(--green)}
-.grid2{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-h2{font-size:13px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted);margin:18px 0 6px}
-.checks{font-size:13px;margin-top:6px}
-.checks span{display:inline-block;margin:2px 6px 2px 0}
-.alert{border-left:4px solid var(--red)}
-.excerpt{font-size:13px;background:#0b0d11;padding:8px;border-radius:8px;white-space:pre-wrap;margin-top:6px}
-mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
-#audit{font-family:ui-monospace,Menlo,monospace;font-size:12px}
-#audit .row{display:grid;grid-template-columns:42px 70px 160px 1fr;gap:8px;padding:3px 0;border-bottom:1px solid var(--line)}
-#audit .row .h{color:var(--muted)}
+/* ==========================================================================
+   HALO — Design tokens + base components  (v1.0)
+   Source of truth for colors, type, spacing, radii, shadows and the core
+   components. Import once, globally:  @import "halo-tokens.css";
+   Themes: light is the default (marketing pages). Put data-theme="dark" on
+   <html> or on the app shell for the logged-in product (chat, checkout, settings).
+   Fonts: load in <head> (see DESIGN.md §4):
+   https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,500..800&family=Geist:wght@400..700&family=Geist+Mono:wght@400..600&display=swap
+   ========================================================================== */
+
+:root {
+  /* ---------- Primitive palette (never theme-dependent) ---------- */
+  --halo-ink-950: #0B0D12;   /* brand ink: text on light, dark page bg */
+  --halo-ink-900: #12151C;
+  --halo-ink-850: #141821;   /* dark surface */
+  --halo-ink-800: #1B202B;   /* dark raised surface */
+  --halo-ink-750: #1F2430;   /* dark divider / chip */
+  --halo-ink-700: #262C38;   /* dark border */
+  --halo-ink-650: #2A3142;   /* dark user bubble */
+  --halo-graphite: #3A4150;  /* secondary text on light */
+  --halo-slate: #5B6475;     /* tertiary text on light */
+  --halo-mist: #A9B0BC;
+  --halo-line: #E3E1D9;      /* light border */
+  --halo-divider: #F0EEE7;   /* light inner divider */
+  --halo-sand: #ECEAE2;      /* light chip / product-image tile */
+  --halo-paper: #F6F5F0;     /* light page bg */
+  --halo-white: #FFFFFF;
+  --halo-snow: #F2F4F7;      /* text on dark */
+
+  --halo-blue-100: #EAF0FF;
+  --halo-blue-200: #A9C1FF;
+  --halo-blue-300: #8FB0FF;  /* blue text/icons on dark */
+  --halo-blue-400: #4D7CFF;  /* BRAND BLUE: ring, accents, outlines */
+  --halo-blue-500: #3366FF;  /* fills with white text (4.6:1) */
+  --halo-blue-600: #2952E0;  /* hover on blue fills */
+  --halo-blue-700: #2148C9;  /* blue text/icons on light (7:1) */
+  --halo-blue-800: #1E3FA8;
+  --halo-blue-900: #16224A;  /* blue tint on dark */
+
+  --halo-red-500: #E5484D;
+  --halo-green-500: #2E9E62;
+
+  /* ---------- Typography ---------- */
+  --font-display: "Bricolage Grotesque", "Geist", system-ui, sans-serif;
+  --font-sans: "Geist", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --font-mono: "Geist Mono", ui-monospace, "SFMono-Regular", monospace;
+
+  --fs-display: clamp(3rem, 6.4vw, 5.25rem);   /* 48→84 */
+  --fs-h1: clamp(2.25rem, 4vw, 3.25rem);       /* 36→52 */
+  --fs-h2: clamp(1.75rem, 2.6vw, 2.25rem);     /* 28→36 */
+  --fs-h3: 1.5rem;     /* 24 */
+  --fs-title: 1.25rem; /* 20 */
+  --fs-lg: 1.125rem;   /* 18 lead */
+  --fs-chat: 1rem;     /* 16 chat + inputs */
+  --fs-body: 0.9375rem;/* 15 UI body */
+  --fs-sm: 0.875rem;   /* 14 */
+  --fs-xs: 0.8125rem;  /* 13 captions, meta */
+  --fs-overline: 0.75rem; /* 12 uppercase labels */
+
+  --lh-tight: 0.96;
+  --lh-heading: 1.05;
+  --lh-body: 1.5;
+  --tracking-display: -0.035em;
+  --tracking-heading: -0.02em;
+  --tracking-overline: 0.08em;
+
+  /* ---------- Spacing (4 px base) ---------- */
+  --space-1: 4px;  --space-2: 8px;  --space-3: 12px; --space-4: 16px;
+  --space-5: 20px; --space-6: 24px; --space-8: 32px; --space-10: 40px;
+  --space-12: 48px; --space-16: 64px; --space-24: 96px; --space-28: 112px;
+
+  --container: 1280px;      /* marketing max width (incl. 32px side padding) */
+  --container-app: 1240px;  /* app pages */
+  --container-chat: 820px;  /* conversation column */
+  --gutter: 32px;           /* page side padding; 20px under 640px */
+
+  /* ---------- Radii ---------- */
+  --radius-xs: 6px; --radius-sm: 10px; --radius-md: 14px; --radius-lg: 20px;
+  --radius-xl: 24px; --radius-2xl: 28px; --radius-3xl: 32px; --radius-pill: 999px;
+
+  /* ---------- Motion ---------- */
+  --ease-out: cubic-bezier(.2, .8, .2, 1);
+  --dur-fast: 120ms; --dur: 200ms; --dur-slow: 320ms;
+
+  /* ---------- Sizes ---------- */
+  --tap: 44px;          /* minimum touch target */
+  --control-h: 48px;    /* default button/input height */
+  --control-h-lg: 56px; /* hero / approve CTA */
+}
+
+/* ---------- LIGHT theme (default; marketing, public pages) ---------- */
+:root, [data-theme="light"] {
+  color-scheme: light;
+  --bg: var(--halo-paper);
+  --surface: var(--halo-white);
+  --surface-2: var(--halo-paper);      /* tiles inside cards */
+  --surface-sunken: var(--halo-sand);  /* chips, meters' track */
+  --surface-inverse: var(--halo-ink-950);
+  --border: var(--halo-line);
+  --border-strong: var(--halo-ink-950);
+  --divider: var(--halo-divider);
+
+  --text: var(--halo-ink-950);
+  --text-2: var(--halo-graphite);
+  --text-3: var(--halo-slate);
+  --text-inverse: var(--halo-paper);
+
+  --accent: var(--halo-blue-500);        /* action fills (Approve, Send) */
+  --accent-hover: var(--halo-blue-600);
+  --accent-brand: var(--halo-blue-400);  /* ring, halo outline */
+  --accent-text: var(--halo-blue-700);   /* links, icons, "met" ticks */
+  --on-accent: #FFFFFF;
+  --accent-tint: var(--halo-blue-100);
+  --accent-tint-text: var(--halo-blue-800);
+
+  --btn-primary-bg: var(--halo-ink-950);
+  --btn-primary-fg: var(--halo-paper);
+  --btn-primary-hover: var(--halo-ink-800);
+
+  --bubble-user-bg: var(--halo-ink-950);
+  --bubble-user-fg: var(--halo-paper);
+
+  /* status — solid pill / tint background / tint text / border */
+  --protected-solid: var(--halo-ink-950); --protected-on: var(--halo-blue-300); --protected-ring: var(--halo-blue-400);
+  --protected-tint: var(--halo-blue-100); --protected-text: var(--halo-blue-800);
+  --approval-solid: var(--halo-blue-500); --approval-on: #FFFFFF;
+  --approval-tint: var(--halo-blue-100); --approval-text: #1A2550; --approval-border: var(--halo-blue-500);
+  --blocked-solid: var(--halo-red-500); --blocked-on: #FFFFFF;
+  --blocked-tint: #FDECEC; --blocked-text: #7A1A1E; --blocked-border: var(--halo-red-500); --blocked-ink: #B4232A;
+  --security-solid: var(--halo-red-500); --security-on: #FFFFFF;
+  --security-tint: #FDECEC; --security-text: #7A1A1E; --security-border: var(--halo-red-500); --security-card: #FFF7F7;
+  --completed-solid: var(--halo-green-500); --completed-on: #FFFFFF;
+  --completed-tint: #E6F6EC; --completed-text: #0F4D2C; --completed-border: var(--halo-green-500); --completed-ink: #14713F;
+
+  --shadow-float: 0 12px 32px -16px rgba(11, 13, 18, .35);
+  --shadow-input: 0 1px 0 var(--halo-ink-950), 0 12px 32px -16px rgba(11, 13, 18, .35);
+  --halo-selected: 0 0 0 6px var(--halo-blue-400);   /* "Halo's pick" ring */
+  --focus-ring: 0 0 0 3px var(--bg), 0 0 0 5px var(--halo-blue-500);
+}
+
+/* ---------- DARK theme (the logged-in app: chat, results, checkout, settings) ---------- */
+[data-theme="dark"] {
+  color-scheme: dark;
+  --bg: var(--halo-ink-950);
+  --surface: var(--halo-ink-850);
+  --surface-2: var(--halo-ink-800);
+  --surface-sunken: var(--halo-ink-750);
+  --surface-inverse: var(--halo-snow);
+  --surface-sidebar: #07090D;
+  --surface-panel: #0E1117;
+  --border: var(--halo-ink-700);
+  --border-strong: #4A5263;
+  --divider: var(--halo-ink-750);
+
+  --text: var(--halo-snow);
+  --text-2: #C2C8D3;
+  --text-3: #9AA3B2;
+  --text-inverse: var(--halo-ink-950);
+
+  --accent: var(--halo-blue-500);
+  --accent-hover: var(--halo-blue-600);
+  --accent-brand: var(--halo-blue-400);
+  --accent-text: var(--halo-blue-300);
+  --on-accent: #FFFFFF;
+  --accent-tint: var(--halo-blue-900);
+  --accent-tint-text: var(--halo-blue-200);
+
+  --btn-primary-bg: var(--halo-snow);
+  --btn-primary-fg: var(--halo-ink-950);
+  --btn-primary-hover: #FFFFFF;
+
+  --bubble-user-bg: var(--halo-ink-650);
+  --bubble-user-fg: var(--halo-snow);
+
+  --protected-solid: #1B2233; --protected-on: #C9D7FF; --protected-ring: var(--halo-blue-400);
+  --protected-tint: var(--halo-blue-900); --protected-text: var(--halo-blue-200);
+  --approval-solid: var(--halo-blue-500); --approval-on: #FFFFFF;
+  --approval-tint: var(--halo-blue-900); --approval-text: #C9D7FF; --approval-border: var(--halo-blue-400);
+  --blocked-solid: var(--halo-red-500); --blocked-on: #FFFFFF;
+  --blocked-tint: #2A1215; --blocked-text: #FFB3B5; --blocked-border: var(--halo-red-500); --blocked-ink: #FF8A8E;
+  --security-solid: var(--halo-red-500); --security-on: #FFFFFF;
+  --security-tint: #2A1215; --security-text: #FFB3B5; --security-border: var(--halo-red-500); --security-card: #140B0D;
+  --completed-solid: var(--halo-green-500); --completed-on: #FFFFFF;
+  --completed-tint: #0F2A1C; --completed-text: #9BE3BC; --completed-border: var(--halo-green-500); --completed-ink: #7FD3A2;
+
+  --shadow-float: 0 16px 40px -20px rgba(0, 0, 0, .8);
+  --shadow-input: 0 0 0 4px rgba(77, 124, 255, .12);
+  --halo-selected: 0 0 0 6px var(--halo-blue-400);
+  --focus-ring: 0 0 0 3px var(--bg), 0 0 0 5px var(--halo-blue-400);
+}
+
+/* ==========================================================================
+   Base
+   ========================================================================== */
+*, *::before, *::after { box-sizing: border-box; }
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0; background: var(--bg); color: var(--text);
+  font-family: var(--font-sans); font-size: var(--fs-body); line-height: var(--lh-body);
+  -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility;
+}
+h1, h2, h3 { font-family: var(--font-display); font-weight: 700; letter-spacing: var(--tracking-heading); margin: 0; }
+a { color: inherit; text-underline-offset: 3px; }
+:focus-visible { outline: none; box-shadow: var(--focus-ring); border-radius: var(--radius-sm); }
+.halo-display { font-family: var(--font-display); font-size: var(--fs-display); line-height: var(--lh-tight); letter-spacing: var(--tracking-display); font-weight: 700; }
+.halo-h1 { font-size: var(--fs-h1); line-height: 1; letter-spacing: -0.03em; }
+.halo-h2 { font-size: var(--fs-h2); line-height: 1.1; }
+.halo-lead { font-size: var(--fs-lg); color: var(--text-2); }
+.halo-overline { font-size: var(--fs-overline); font-weight: 600; text-transform: uppercase; letter-spacing: var(--tracking-overline); color: var(--text-3); }
+.halo-money, .halo-mono { font-family: var(--font-mono); font-variant-numeric: tabular-nums; letter-spacing: -0.01em; }
+.halo-container { max-width: var(--container); margin-inline: auto; padding-inline: var(--gutter); }
+@media (max-width: 640px) { :root { --gutter: 20px; } }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; } }
+
+/* ==========================================================================
+   Buttons
+   .halo-btn + one of: --primary | --action | --secondary | --ghost | --danger
+   sizes: default 48px, --lg 56px, --sm 40px (still ≥44px hit area via padding)
+   ========================================================================== */
+.halo-btn {
+  display: inline-flex; align-items: center; justify-content: center; gap: var(--space-2);
+  min-height: var(--control-h); padding: 0 var(--space-5);
+  font: 700 var(--fs-body)/1 var(--font-sans); text-decoration: none; white-space: nowrap;
+  border: 1.5px solid transparent; border-radius: var(--radius-md); cursor: pointer;
+  transition: background var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out);
+}
+.halo-btn:active { transform: translateY(1px) scale(.99); }
+.halo-btn[disabled], .halo-btn[aria-disabled="true"] { background: var(--surface-sunken); color: var(--text-3); border-color: transparent; cursor: not-allowed; transform: none; }
+.halo-btn--primary { background: var(--btn-primary-bg); color: var(--btn-primary-fg); }
+.halo-btn--primary:hover { background: var(--btn-primary-hover); }
+.halo-btn--action { background: var(--accent); color: var(--on-accent); }      /* Approve, Send, New request */
+.halo-btn--action:hover { background: var(--accent-hover); }
+.halo-btn--secondary { background: transparent; color: var(--text); border-color: var(--border-strong); }
+.halo-btn--secondary:hover { background: var(--surface-2); }
+.halo-btn--ghost { background: transparent; color: var(--accent-text); padding-inline: var(--space-3); }
+.halo-btn--danger { background: var(--surface); color: var(--blocked-ink); border-color: var(--border); }
+.halo-btn--lg { min-height: var(--control-h-lg); font-size: 1.0625rem; border-radius: var(--radius-lg); }
+.halo-btn--sm { min-height: 40px; font-size: var(--fs-sm); border-radius: var(--radius-sm); }
+.halo-btn--pill { border-radius: var(--radius-pill); }
+.halo-icon-btn { width: var(--tap); height: var(--tap); display: inline-flex; align-items: center; justify-content: center; border: 0; border-radius: var(--radius-md); background: var(--surface-2); color: var(--text-2); cursor: pointer; }
+
+/* ==========================================================================
+   Form controls
+   ========================================================================== */
+.halo-field { display: flex; flex-direction: column; gap: 6px; }
+.halo-label { font-size: var(--fs-sm); font-weight: 600; color: var(--text); }
+.halo-help { font-size: var(--fs-xs); color: var(--text-3); }
+.halo-input {
+  height: 52px; padding: 0 var(--space-4); width: 100%;
+  font: 500 var(--fs-chat) var(--font-sans); color: var(--text);
+  background: var(--surface); border: 1.5px solid var(--border); border-radius: var(--radius-md); outline: none;
+  transition: border-color var(--dur-fast), box-shadow var(--dur-fast);
+}
+.halo-input:focus { border-color: var(--border-strong); box-shadow: 0 0 0 3px var(--accent-tint); }
+.halo-input[aria-invalid="true"] { border-color: var(--blocked-border); }
+.halo-input--money { font-family: var(--font-mono); font-weight: 600; font-size: 1.125rem; }
+.halo-switch { width: 56px; height: 32px; padding: 3px; border: 0; border-radius: var(--radius-pill); background: var(--surface-sunken); display: inline-flex; cursor: pointer; transition: background var(--dur); }
+.halo-switch::after { content: ""; width: 26px; height: 26px; border-radius: 50%; background: #fff; transition: transform var(--dur) var(--ease-out); }
+.halo-switch[aria-checked="true"] { background: var(--halo-blue-500); }
+.halo-switch[aria-checked="true"]::after { transform: translateX(24px); }
+
+/* ==========================================================================
+   Chips, badges, status pills
+   ========================================================================== */
+.halo-chip { display: inline-flex; align-items: center; min-height: 36px; padding: 0 14px; border-radius: var(--radius-pill); background: var(--surface-sunken); color: var(--text); font-size: var(--fs-xs); font-weight: 500; border: 1px solid transparent; text-decoration: none; cursor: pointer; }
+[data-theme="dark"] .halo-chip { background: var(--surface); border-color: var(--border); }
+.halo-tag { display: inline-flex; align-items: center; gap: 4px; padding: 3px 10px; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 600; background: var(--accent-tint); color: var(--accent-tint-text); }
+
+.halo-status { display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px 4px 7px; border-radius: var(--radius-pill); font-size: var(--fs-xs); font-weight: 700; line-height: 1.4; }
+.halo-status svg { width: 14px; height: 14px; flex: none; }
+.halo-status__ring { width: 12px; height: 12px; border-radius: 50%; border: 2.5px solid var(--protected-ring); flex: none; }
+.halo-status--protected { background: var(--protected-solid); color: var(--protected-on); }
+[data-theme="dark"] .halo-status--protected { box-shadow: inset 0 0 0 1px #33405E; }
+.halo-status--approval  { background: var(--approval-solid);  color: var(--approval-on); }
+.halo-status--blocked   { background: var(--blocked-solid);   color: var(--blocked-on); }
+.halo-status--security  { background: var(--security-solid);  color: var(--security-on); }
+.halo-status--completed { background: var(--completed-solid); color: var(--completed-on); }
+
+/* Banners: role="status" for approval/completed, role="alert" for blocked/security */
+.halo-banner { display: flex; gap: var(--space-4); align-items: center; padding: var(--space-4) var(--space-5); border-radius: var(--radius-lg); border: 1.5px solid; font-size: var(--fs-sm); }
+.halo-banner__icon { width: 44px; height: 44px; border-radius: var(--radius-md); display: flex; align-items: center; justify-content: center; flex: none; }
+.halo-banner--approval  { background: var(--approval-tint);  border-color: var(--approval-border);  color: var(--approval-text); }
+.halo-banner--approval  .halo-banner__icon { background: var(--approval-solid); color: #fff; }
+.halo-banner--blocked   { background: var(--blocked-tint);   border-color: var(--blocked-border);   color: var(--blocked-text); }
+.halo-banner--blocked   .halo-banner__icon { background: var(--blocked-solid); color: #fff; }
+.halo-banner--security  { background: var(--security-tint);  border-color: var(--security-border);  color: var(--security-text); }
+.halo-banner--security  .halo-banner__icon { background: var(--security-solid); color: #fff; }
+.halo-banner--completed { background: var(--completed-tint); border-color: var(--completed-border); color: var(--completed-text); }
+.halo-banner--completed .halo-banner__icon { background: var(--completed-solid); color: #fff; }
+
+/* ==========================================================================
+   Surfaces
+   ========================================================================== */
+.halo-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-xl); padding: var(--space-6); }
+.halo-card--feature { border-radius: var(--radius-2xl); padding: var(--space-8); }
+.halo-card--inverse { background: var(--surface-inverse); color: var(--text-inverse); border-color: transparent; }
+.halo-card--selected { border: 2px solid var(--border-strong); box-shadow: var(--halo-selected); }
+[data-theme="dark"] .halo-card--selected { border-color: var(--halo-blue-400); }
+.halo-tile { background: var(--surface-2); border-radius: var(--radius-md); padding: 10px 12px; }
+
+.halo-meter { height: 8px; border-radius: var(--radius-pill); background: var(--surface-sunken); overflow: hidden; }
+.halo-meter > span { display: block; height: 100%; background: var(--text); border-right: 3px solid var(--halo-blue-400); }
+[data-theme="dark"] .halo-meter > span { background: var(--halo-blue-400); border-right-color: #C9D7FF; }
+
+/* ==========================================================================
+   Chat
+   ========================================================================== */
+.halo-thread { max-width: var(--container-chat); margin-inline: auto; padding: var(--space-8); display: flex; flex-direction: column; gap: var(--space-6); }
+.halo-bubble-user { align-self: flex-end; max-width: 80%; padding: 14px 18px; background: var(--bubble-user-bg); color: var(--bubble-user-fg); border-radius: 22px 22px 6px 22px; font-size: var(--fs-chat); }
+.halo-msg { display: flex; gap: var(--space-3); align-items: flex-start; font-size: var(--fs-chat); }
+.halo-msg__avatar { width: 32px; height: 32px; flex: none; }
+.halo-steps { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius-lg); overflow: hidden; }
+.halo-steps > li { display: flex; align-items: center; gap: var(--space-3); padding: 12px 18px; border-top: 1px solid var(--divider); list-style: none; }
+.halo-steps > li:first-child { border-top: 0; }
+.halo-steps > li[data-state="active"] { font-weight: 600; background: var(--surface-2); }
+.halo-steps > li[data-state="queued"] { color: var(--text-3); }
+.halo-steps > li[data-state="failed"] { background: var(--security-tint); color: var(--security-text); font-weight: 600; }
+.halo-composer { display: flex; align-items: center; gap: var(--space-2); padding: 10px 10px 10px 18px; background: var(--surface); border: 1.5px solid var(--border-strong); border-radius: 22px; box-shadow: var(--shadow-input); }
+[data-theme="dark"] .halo-composer { border-color: #33405E; }
+.halo-composer input { flex: 1; min-width: 0; height: var(--tap); border: 0; outline: none; background: transparent; color: var(--text); font: inherit; font-size: var(--fs-chat); }
+.halo-protection-bar { display: inline-flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 5px 14px 5px 5px; border-radius: var(--radius-pill); background: var(--surface); border: 1px solid var(--border); font-size: var(--fs-xs); color: var(--text-2); }
+
+@keyframes halo-spin { to { transform: rotate(360deg); } }
+.halo-spinner { width: 24px; height: 24px; border-radius: 50%; border: 2.5px solid var(--border); border-top-color: var(--halo-blue-400); animation: halo-spin .9s linear infinite; }
+
+/* ---------- Mtsveli app shell, built on the Halo tokens above ---------- */
+:root{
+  --font-display:"Bricolage Grotesque","Noto Sans Georgian","Geist",system-ui,sans-serif;
+  --font-sans:"Geist","Noto Sans Georgian",system-ui,-apple-system,"Segoe UI",sans-serif;
+  --font-mono:"Geist Mono","Noto Sans Georgian",ui-monospace,"SFMono-Regular",monospace;
+}
+html,body{height:100%}
+body{display:flex;height:100vh;overflow:hidden}
+.icon{width:18px;height:18px;flex:none;stroke:currentColor;fill:none;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+[hidden]{display:none !important}
+
+/* ---------- sidebar ---------- */
+.sidebar{flex:0 0 260px;display:flex;flex-direction:column;gap:var(--space-6);padding:var(--space-6) var(--space-4);background:var(--surface-sidebar);border-right:1px solid var(--divider);overflow:auto}
+.brand{display:flex;align-items:center;gap:10px;padding:0 var(--space-2);text-decoration:none}
+.brand-name{font-family:var(--font-display);font-weight:700;font-size:24px;letter-spacing:-0.02em;color:var(--text);line-height:1}
+.brand-sub{display:block;margin-top:4px;font-size:var(--fs-xs);color:var(--text-3)}
+#reset{width:100%;justify-content:flex-start;min-height:52px;border-radius:var(--radius-md);font-size:var(--fs-body)}
+.nav{display:flex;flex-direction:column;gap:4px}
+.nav .halo-overline{padding:0 var(--space-3) var(--space-2)}
+.nav a{display:flex;align-items:center;gap:var(--space-3);min-height:var(--tap);padding:0 var(--space-3);border-radius:var(--radius-md);color:var(--text-2);text-decoration:none;font-size:var(--fs-body);font-weight:500}
+.nav a:hover{background:var(--surface);color:var(--text)}
+.nav a[aria-current="page"]{background:var(--surface-2);color:var(--text);font-weight:600}
+.badge{margin-left:auto;min-width:22px;height:22px;padding:0 7px;border-radius:var(--radius-pill);background:var(--accent);color:#fff;font:600 var(--fs-xs)/22px var(--font-mono);text-align:center}
+
+/* ---------- views ---------- */
+.view{flex:1;min-width:0;display:none}
+body[data-view="chat"] #view-chat{display:flex}
+body[data-view="logs"] #view-logs{display:flex;flex-direction:column}
+
+/* chat view */
+.chat-main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--bg)}
+.view-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-4);padding:var(--space-5) var(--space-8);border-bottom:1px solid var(--divider)}
+.view-head h1{font-size:28px;line-height:1.1;letter-spacing:-0.02em;margin-right:auto}
+.protection-bar{display:inline-flex;align-items:center;flex-wrap:wrap;gap:10px;max-width:100%;padding:5px 16px 5px 5px;border-radius:var(--radius-pill);background:var(--surface);border:1px solid var(--border);font-size:var(--fs-xs);color:var(--text-2)}
+.switch{display:inline-flex;align-items:center;gap:8px;min-height:32px;padding:4px 14px 4px 9px;border:0;border-radius:var(--radius-pill);font:700 var(--fs-xs)/1.4 var(--font-sans);cursor:pointer}
+.switch::before{content:"";width:12px;height:12px;border-radius:50%;flex:none}
+.switch.on,.switch.on:hover{background:var(--protected-solid);color:var(--protected-on);box-shadow:inset 0 0 0 1px #33405E}
+.switch.on::before{border:2.5px solid var(--protected-ring)}
+.switch.off,.switch.off:hover{background:var(--security-solid);color:var(--security-on)}
+.switch.off::before{border:2.5px dashed #fff}
+#mandate b{font-family:var(--font-mono);font-variant-numeric:tabular-nums;color:var(--text)}
+
+#chat{flex:1;overflow:auto;padding:var(--space-8) var(--space-6);display:flex;flex-direction:column;gap:var(--space-5)}
+#chat > *{width:100%;max-width:var(--container-chat);margin-inline:auto}
+.msg{font-size:var(--fs-chat);line-height:var(--lh-body);white-space:pre-wrap;word-break:break-word}
+#chat > .msg.user{align-self:flex-end;width:auto;max-width:min(80%,640px);margin-inline:auto max(0px,calc((100% - var(--container-chat))/2));padding:14px 20px;background:var(--bubble-user-bg);color:var(--bubble-user-fg);border-radius:22px 22px 6px 22px}
+.msg.bot{position:relative;padding-left:48px;color:var(--text);min-height:34px;padding-top:4px}
+.msg.bot::before{content:"";position:absolute;left:0;top:0;width:34px;height:34px;background:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 34 34'%3E%3Crect width='34' height='34' rx='10' fill='%231B2233'/%3E%3Ccircle cx='17' cy='17' r='9' fill='none' stroke='%234D7CFF' stroke-width='3.2'/%3E%3Ccircle cx='17' cy='17' r='3' fill='%23F6F5F0'/%3E%3C/svg%3E") center/contain no-repeat}
+.sys{color:var(--text-3);font-size:var(--fs-xs);text-align:center}
+.loading{display:flex;align-items:center;gap:var(--space-3);padding-left:4px;color:var(--text-2);font-size:var(--fs-sm)}
+.loading .halo-spinner{width:26px;height:26px;margin-right:6px}
+.loading span{background:linear-gradient(90deg,var(--text-3),var(--text),var(--text-3));background-size:200% 100%;-webkit-background-clip:text;background-clip:text;color:transparent;animation:halo-shimmer 1.6s linear infinite}
+@keyframes halo-shimmer{to{background-position:-200% 0}}
+details.trace{font-size:var(--fs-xs);color:var(--text-3);padding-left:48px}
+details.trace summary{cursor:pointer;width:max-content;max-width:100%;padding:5px 12px;border-radius:var(--radius-pill);background:var(--surface);border:1px solid var(--border)}
+details.trace pre{white-space:pre-wrap;word-break:break-word;font:var(--fs-xs)/1.55 var(--font-mono);color:var(--text-2);background:var(--surface);border:1px solid var(--border);padding:14px 16px;border-radius:var(--radius-lg);max-height:280px;overflow:auto}
+
+.composer-wrap{padding:var(--space-3) var(--space-6) var(--space-5)}
+#composer{max-width:var(--container-chat);margin-inline:auto;display:flex;align-items:center;gap:var(--space-2);padding:10px 10px 10px 20px;background:var(--surface);border:1.5px solid #33405E;border-radius:22px;box-shadow:var(--shadow-input)}
+#composer input{flex:1;min-width:0;height:var(--tap);border:0;outline:none;background:transparent;color:var(--text);font:inherit;font-size:var(--fs-chat)}
+#composer input::placeholder{color:var(--text-3)}
+#send{width:52px;height:52px;padding:0;border-radius:var(--radius-md)}
+#send .icon{width:22px;height:22px;stroke-width:2.2}
+.composer-note{max-width:var(--container-chat);margin:10px auto 0;text-align:center;font-size:var(--fs-xs);color:var(--text-3)}
+
+/* context panel */
+.context{flex:0 0 340px;overflow:auto;padding:var(--space-6);background:var(--surface-panel);border-left:1px solid var(--divider);display:flex;flex-direction:column;gap:var(--space-6)}
+.context > *{flex-shrink:0}
+.context h2.panel-title{font-family:var(--font-sans);font-size:var(--fs-title);font-weight:700;letter-spacing:-0.01em;text-transform:none;color:var(--text);margin:0}
+.limit-card{position:relative;overflow:hidden;padding:var(--space-5) var(--space-6);border-radius:var(--radius-xl);background:var(--surface);border:1px solid var(--border)}
+.limit-card::after{content:"";position:absolute;right:-70px;top:-70px;width:170px;height:170px;border-radius:50%;border:22px solid var(--halo-blue-400);opacity:.18;pointer-events:none}
+.limit-card .label{font-size:var(--fs-sm);color:var(--text-2)}
+.limit-card .item{margin-top:4px;font-weight:600;color:var(--text)}
+.limit-card .big{margin:var(--space-3) 0 var(--space-2);font:600 32px/1.1 var(--font-mono);font-variant-numeric:tabular-nums;letter-spacing:-0.01em;color:var(--text)}
+.limit-card .meter-row{display:flex;justify-content:space-between;gap:8px;margin:var(--space-3) 0 var(--space-2);font-size:var(--fs-xs);color:var(--text-2)}
+.limit-card .meter-row > *{white-space:nowrap}
+.limit-card .meter-row b{font-family:var(--font-mono);color:var(--accent-text)}
+.limit-card .empty{margin-top:var(--space-2);font-size:var(--fs-sm);color:var(--text-3)}
+.rules{list-style:none;margin:0;padding:0;display:flex;flex-direction:column;gap:var(--space-5)}
+.rules li{display:flex;gap:var(--space-3)}
+.rules .icon{width:22px;height:22px;color:var(--accent-text);margin-top:1px}
+.rules b{display:block;font-size:var(--fs-body);color:var(--text)}
+.rules span{font-size:var(--fs-sm);color:var(--text-3)}
+.demo{}
+.demo .halo-overline{display:block;margin-bottom:var(--space-3)}
+.redteam{display:flex;flex-direction:column;gap:var(--space-2)}
+.redteam button{width:100%;justify-content:flex-start;text-align:left;min-height:var(--tap);font-size:var(--fs-sm)}
+#rt-result{margin-top:var(--space-2);white-space:pre-wrap;word-break:break-word;color:var(--text-2);max-height:220px;overflow:auto}
+#rt-result:empty{display:none}
+
+/* logs view */
+#view-logs{overflow:auto;background:var(--bg)}
+.logs-body{width:100%;max-width:var(--container-app);margin-inline:auto;padding:var(--space-8);display:flex;flex-direction:column;gap:var(--space-8)}
+.back{display:inline-flex;align-items:center;gap:6px;color:var(--text-3);text-decoration:none;font-size:var(--fs-sm)}
+.back:hover{color:var(--text)}
+.logs-grid{display:flex;flex-wrap:wrap;gap:var(--space-6)}
+.logs-grid > section{flex:1 1 440px;min-width:0}
+.logs-section h2{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin:0 0 var(--space-4);font-family:var(--font-sans);font-size:var(--fs-title);font-weight:700;letter-spacing:-0.01em;text-transform:none;color:var(--text)}
+.logs-section h2 small{font-size:var(--fs-xs);font-weight:500;color:var(--text-3)}
+.audit-tools{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);margin-left:auto}
+
+/* ---------- buttons (existing class names mapped to Halo variants) ---------- */
+button{display:inline-flex;align-items:center;justify-content:center;gap:var(--space-2);min-height:var(--tap);padding:0 var(--space-5);font:700 var(--fs-sm)/1.2 var(--font-sans);border:1.5px solid transparent;border-radius:var(--radius-md);background:var(--accent);color:var(--on-accent);cursor:pointer;transition:background var(--dur-fast) var(--ease-out),border-color var(--dur-fast) var(--ease-out),transform var(--dur-fast) var(--ease-out)}
+button:hover{background:var(--accent-hover)}
+button:active{transform:translateY(1px)}
+button:disabled{background:var(--surface-sunken);color:var(--text-3);border-color:transparent;cursor:not-allowed;transform:none}
+button.green{background:var(--accent);color:var(--on-accent)}
+button.green:hover{background:var(--accent-hover)}
+button.ghost,button.amber{background:transparent;color:var(--text);border-color:var(--border-strong)}
+button.ghost:hover,button.amber:hover{background:var(--surface-2)}
+button.red{background:var(--surface);color:var(--blocked-ink);border-color:var(--border)}
+button.red:hover{background:var(--blocked-tint);border-color:var(--blocked-border)}
+button.small{min-height:36px;padding:0 12px;font-size:var(--fs-xs);border-radius:var(--radius-sm)}
+
+/* ---------- cards ---------- */
+.card{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-xl);padding:var(--space-5) var(--space-6);margin:0 0 var(--space-3)}
+.card h3{display:flex;align-items:center;gap:var(--space-2);margin:0 0 var(--space-4);font-family:var(--font-sans);font-size:var(--fs-title);font-weight:700;letter-spacing:-0.01em}
+.kv{display:grid;grid-template-columns:minmax(120px,auto) 1fr;gap:10px 18px;font-size:var(--fs-sm)}
+.kv > div:nth-child(odd){color:var(--text-3)}
+.kv > div:nth-child(even){color:var(--text);font-weight:600}
+.approval{background:var(--approval-tint);border:1.5px solid var(--approval-border);color:var(--approval-text);border-radius:var(--radius-xl);padding:var(--space-6)}
+.approval .kv > div:nth-child(odd){color:var(--text-2)}
+.approval .note{display:flex;align-items:center;gap:10px;font-size:var(--fs-sm);font-weight:600;color:var(--approval-text);margin-bottom:var(--space-4)}
+.approval .reasons{display:flex;flex-direction:column;gap:6px;margin-bottom:var(--space-4);font-size:var(--fs-sm)}
+.approval .reasons div{display:flex;gap:8px;align-items:flex-start}
+.approval .sys{text-align:left;margin-top:var(--space-4)}
+.actions{display:flex;flex-wrap:wrap;gap:var(--space-2);margin-top:var(--space-5)}
+.approval .actions button{min-height:var(--control-h)}
+.approval .actions button.green{min-height:var(--control-h-lg);padding:0 var(--space-6);border-radius:var(--radius-lg);font-size:1rem}
+.approval > .ok,.approval > .bad{display:inline-flex;align-items:center;gap:6px;margin-top:var(--space-4);padding:4px 12px;border-radius:var(--radius-pill);font-size:var(--fs-xs);font-weight:700}
+.approval > .ok{background:var(--accent);color:#fff}
+.approval > .bad{background:var(--blocked-solid);color:#fff}
+
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 11px 3px 8px;border-radius:var(--radius-pill);font-size:var(--fs-xs);font-weight:700;line-height:1.4;font-family:var(--font-sans)}
+.pill::before{content:"";width:10px;height:10px;border-radius:50%;flex:none}
+.ALLOW{background:var(--protected-solid);color:var(--protected-on);box-shadow:inset 0 0 0 1px #33405E}
+.ALLOW::before{border:2.2px solid var(--protected-ring)}
+.STEP_UP{background:var(--approval-solid);color:var(--approval-on)}
+.STEP_UP::before{border:2.2px solid #fff;border-right-color:transparent}
+.BLOCK,.QUARANTINED{background:var(--blocked-solid);color:var(--blocked-on)}
+.BLOCK::before,.QUARANTINED::before{width:10px;height:2.4px;border-radius:2px;background:#fff;transform:rotate(-45deg)}
+.code{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-size:var(--fs-xs)}
+.halo-money{font-family:var(--font-mono);font-variant-numeric:tabular-nums;font-weight:600}
+.bad{color:var(--blocked-ink)} .ok{color:var(--completed-ink)}
+.decision-head{display:flex;justify-content:space-between;align-items:center;gap:var(--space-3);flex-wrap:wrap}
+.decision-reasons{margin-top:var(--space-3);font-size:var(--fs-sm);display:flex;flex-direction:column;gap:4px}
+.charged{margin-top:var(--space-2);font-size:var(--fs-xs);font-weight:600;color:var(--blocked-text)}
+.checks{display:flex;flex-wrap:wrap;gap:6px;margin-top:var(--space-3)}
+.checks span{display:inline-flex;align-items:center;padding:2px 10px;border-radius:var(--radius-pill);background:var(--surface-2);font-size:var(--fs-xs);font-family:var(--font-mono)}
+.checks span.bad{background:var(--blocked-tint);color:var(--blocked-text)}
+.checks span.ok{color:var(--text-2)}
+
+.alert{background:var(--security-card);border:1.5px solid var(--security-border)}
+.alert .alert-head{display:flex;align-items:center;flex-wrap:wrap;gap:var(--space-2);color:var(--security-text)}
+.alert .code{color:var(--text-2)}
+.alert .code.bad{color:var(--blocked-ink)}
+.excerpt{font:var(--fs-xs)/1.6 var(--font-mono);color:var(--security-text);background:var(--security-tint);padding:12px 14px;border-radius:var(--radius-md);white-space:pre-wrap;word-break:break-word;margin-top:var(--space-3)}
+mark{background:var(--blocked-solid);color:#fff;border-radius:4px;padding:0 3px}
+
+.pay-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:10px 0;border-top:1px solid var(--divider);font-size:var(--fs-xs)}
+.pay-row:first-child{border-top:0}
+
+#audit{font-family:var(--font-mono);font-size:var(--fs-xs);background:var(--surface);border:1px solid var(--border);border-radius:var(--radius-xl);overflow:hidden}
+#audit:empty{display:none}
+#audit .row{display:grid;grid-template-columns:52px 84px 170px 1fr;gap:12px;padding:9px 18px;border-top:1px solid var(--divider);color:var(--text-2)}
+#audit .row:first-child{border-top:0}
+#audit .row .h{color:var(--text-3)}
+#audit .row span:nth-child(3){color:var(--text);font-weight:500}
 #audit .row span:last-child{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
-#verify{font-weight:700}
-.redteam button{width:100%;margin:4px 0;text-align:left}
-.mandate{font-size:13px;color:var(--muted)}
+#verify{font-weight:700;font-size:var(--fs-xs)}
+
+/* ---------- responsive ---------- */
+@media (max-width:1024px){
+  body{flex-direction:column;height:auto;overflow:auto}
+  .sidebar{flex:none;flex-direction:row;flex-wrap:wrap;align-items:center;gap:var(--space-3);padding:var(--space-3) var(--space-4);border-right:0;border-bottom:1px solid var(--divider)}
+  .brand-sub,.nav .halo-overline{display:none}
+  #reset{width:auto;min-height:var(--tap);order:3}
+  .nav{flex-direction:row;margin-left:auto}
+  body[data-view="chat"] #view-chat{flex-direction:column}
+  .chat-main{height:85vh}
+  .context{flex:none;border-left:0;border-top:1px solid var(--divider)}
+  .view-head{padding:var(--space-4)}
+  .logs-body{padding:var(--space-5) var(--space-4)}
+}
+@media (max-width:640px){#audit .row{grid-template-columns:44px 1fr}#audit .row span:nth-child(2),#audit .row span:nth-child(4){display:none}}
+
 </style>
 </head>
-<body>
-<header>
-  <div>
-    <h1>🛡️ მცველი · Mtsveli</h1>
-    <div class="sub">აგენტი იხდის, მცველი ამოწმებს · Agent Firewall for agentic payments</div>
-  </div>
-  <div id="switch" class="switch on" title="Firewall ON/OFF">● FIREWALL ON</div>
-  <div class="links" id="links"></div>
-</header>
-<main>
-  <section id="left">
+<body data-view="chat">
+
+<aside class="sidebar">
+  <a class="brand" href="#/chat" aria-label="Mtsveli"><svg viewBox="0 0 34 34" width="36" height="36" aria-hidden="true"><rect width="34" height="34" rx="10" fill="#1B2233"/><circle cx="17" cy="17" r="9" fill="none" stroke="#4D7CFF" stroke-width="3.2"/><circle cx="17" cy="17" r="3" fill="#F6F5F0"/></svg><span><span class="brand-name">მცველი</span><span class="brand-sub">აგენტი იხდის, მცველი ამოწმებს</span></span></a>
+  <button id="reset" type="button" title="New conversation"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg> ახალი მოთხოვნა</button>
+  <nav class="nav" aria-label="Main">
+    <span class="halo-overline">მენიუ</span>
+    <a href="#/chat" data-nav="chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 18l-1 3 4-1.5A8.5 8.5 0 1 0 5 18z"/></svg> ჩატი</a>
+    <a href="#/logs" data-nav="logs"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M9 6h11M9 12h11M9 18h11M4.5 6h.01M4.5 12h.01M4.5 18h.01"/></svg> ლოგები <span id="logs-badge" class="badge" hidden>0</span></a>
+  </nav>
+</aside>
+
+<!-- ============ CHAT VIEW ============ -->
+<div class="view" id="view-chat">
+  <section class="chat-main" id="left">
+    <div class="view-head">
+      <h1>ყიდვა</h1>
+      <div class="protection-bar">
+        <button id="switch" type="button" class="switch on" title="Firewall ON/OFF">Protected</button>
+        <span id="mandate">მანდატი: ჯერ არ არის ხელმოწერილი</span>
+      </div>
+    </div>
     <div id="chat">
       <div class="sys">დაწერე რა გინდა იყიდო. მაგალითად: „მიყიდე უსადენო ყურსასმენები 300 ლარამდე"</div>
     </div>
-    <div id="composer">
-      <input id="input" placeholder="მიყიდე უსადენო ყურსასმენები 300 ლარამდე" autocomplete="off">
-      <button id="send">გაგზავნა</button>
-      <button id="reset" class="ghost" title="New conversation">↺</button>
+    <div class="composer-wrap">
+      <div id="composer">
+        <input id="input" placeholder="მიყიდე უსადენო ყურსასმენები 300 ლარამდე" autocomplete="off" aria-label="შეტყობინება აგენტს">
+        <button id="send" type="button" aria-label="გაგზავნა"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button>
+      </div>
+      <div class="composer-note">მცველი ბრძანებებს იღებს მხოლოდ შენგან, არასდროს მაღაზიის ტექსტიდან. ყველა გადახდა მოწმდება შენს მანდატთან.</div>
     </div>
   </section>
-  <section id="right">
-    <div class="mandate" id="mandate">მანდატი: ჯერ არ არის ხელმოწერილი</div>
-    <h2>Firewall decisions</h2>
-    <div id="decisions"><div class="sys">No decisions yet.</div></div>
-    <h2>Inbound gate · flagged shop text</h2>
-    <div id="inbound"><div class="sys">Nothing flagged yet.</div></div>
-    <div class="grid2">
-      <div>
-        <h2>Red-team</h2>
-        <div class="redteam card">
-          <button class="red" id="rt-hijack">☠️ Hijacked agent pays attacker IBAN</button>
-          <button class="amber" id="rt-decline">💳 Decline next payment (bank)</button>
-          <button class="amber" id="rt-overlimit">💸 Over-limit purchase (~10% over budget)</button>
-          <button class="ghost" id="rt-tamper">✏️ Tamper one audit row</button>
-          <button class="ghost" id="rt-reset">🔄 Reset demo (new scene)</button>
-          <div id="rt-result" class="code" style="margin-top:6px;white-space:pre-wrap"></div>
-        </div>
-      </div>
-      <div>
-        <h2>Payments</h2>
-        <div id="payments" class="card"><div class="sys">No payments yet.</div></div>
+
+  <aside class="context" aria-label="Mandate and rules">
+    <div class="demo">
+      <span class="halo-overline">Red-team · demo</span>
+      <div class="redteam">
+        <button class="red" id="rt-hijack">Hijacked agent pays attacker IBAN</button>
+        <button class="amber" id="rt-decline">Decline next payment (bank)</button>
+        <button class="amber" id="rt-overlimit">Over-limit purchase (~10% over budget)</button>
+        <button class="ghost" id="rt-tamper">Tamper one audit row</button>
+        <button class="ghost" id="rt-reset">Reset demo (new scene)</button>
+        <div id="rt-result" class="code"></div>
       </div>
     </div>
-    <h2>Audit log · hash-chained <button class="ghost" id="verify-btn" style="padding:3px 10px;margin-left:8px">Verify chain</button> <button class="ghost" id="clear-logs" style="padding:3px 10px">🗑 Clear logs</button> <span id="verify"></span></h2>
-    <div id="audit"></div>
-  </section>
-</main>
+  </aside>
+</div>
+
+<!-- ============ LOGS VIEW ============ -->
+<div class="view" id="view-logs">
+  <div class="view-head">
+    <h1>ლოგები</h1>
+    <a class="back" href="#/chat"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M19 12H5M11 6l-6 6 6 6"/></svg> ჩატში დაბრუნება</a>
+  </div>
+  <div class="logs-body" id="right">
+    <div class="logs-grid">
+      <section class="logs-section">
+        <h2>Firewall decisions <small>ყველა გადახდის შემოწმება</small></h2>
+        <div id="decisions"><div class="sys">No decisions yet.</div></div>
+      </section>
+      <section class="logs-section">
+        <h2>Inbound gate <small>მონიშნული მაღაზიის ტექსტი</small></h2>
+        <div id="inbound"><div class="sys">Nothing flagged yet.</div></div>
+      </section>
+    </div>
+    <section class="logs-section">
+      <h2>Payments <small>TPay mock</small></h2>
+      <div id="payments" class="card"><div class="sys">No payments yet.</div></div>
+    </section>
+    <section class="logs-section">
+      <h2>Audit log <small>hash-chained</small>
+        <span class="audit-tools"><span id="verify"></span><button class="ghost small" id="verify-btn">Verify chain</button><button class="ghost small" id="clear-logs">Clear logs</button></span>
+      </h2>
+      <div id="audit"></div>
+    </section>
+  </div>
+</div>
 
 <script>
 const TOKEN = "__MTSVELI_TOKEN__";
@@ -115,19 +609,24 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({"&":"&amp;","<":"&lt;
 let state = {}; let firstDecision = true; let firstInbound = true;
 const session = "s" + Math.random().toString(36).slice(2, 8);
 
+let waitEl=null;
+function addLoader(text){ const d=document.createElement("div"); d.className="loading"; d.setAttribute("role","status");
+  d.innerHTML=`<div class="halo-spinner" aria-hidden="true"></div><span></span>`; d.querySelector("span").textContent=text;
+  $("#chat").appendChild(d); d.scrollIntoView({block:"end"}); waitEl=d; return d; }
+function moveLoader(text){ if(!waitEl||!waitEl.isConnected) return; const sp=waitEl.querySelector("span"); if(text&&sp) sp.textContent=text;
+  $("#chat").appendChild(waitEl); waitEl.scrollIntoView({block:"end"}); }
 function addMsg(cls, text){ const d=document.createElement("div"); d.className="msg "+cls; d.textContent=text; $("#chat").appendChild(d); d.scrollIntoView({block:"end"}); return d; }
 
 async function loadState(){
   state = await (await fetch("/api/state")).json();
   const sw = $("#switch");
   sw.className = "switch " + (state.firewall_on ? "on" : "off");
-  sw.textContent = state.firewall_on ? "● FIREWALL ON" : "○ FIREWALL OFF";
-  $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${esc(s.site_url)}" target="_blank">${esc(s.name)} ↗</a>`).join("") + `<a href="http://127.0.0.1:8003/" target="_blank">TPay ledger ↗</a>`;
+  sw.textContent = state.firewall_on ? "Protected" : "Firewall OFF";
   const m = state.active_mandate;
   $("#mandate").innerHTML = m ? `მანდატი <span class="code">${m.id}</span>: ${esc(m.item_description)} · ${m.min_price_gel ? `ფასი <b>${m.min_price_gel} – ${m.max_total_gel} ₾</b>` : `ბიუჯეტი <b>${m.max_total_gel} ₾</b>`} · დახარჯული ${state.spent_gel} ₾${m.categories ? " · კატეგორიები: " + esc(m.categories.join(", ")) : ""}` : "მანდატი: ჯერ არ არის ხელმოწერილი";
   $("#payments").innerHTML = state.payments.length ? state.payments.slice().reverse().map(p => {
     const own = Object.values(state.shops).some(s=>s.iban===p.payee_iban);
-    return `<div style="margin:4px 0;font-size:13px"><span class="code">${esc(p.payId)}</span> · ${esc(p.amount_gel)} ₾ → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${esc(p.status)}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
+    return `<div class="pay-row"><span class="code">${esc(p.payId)}</span> · <span class="halo-money">${esc(p.amount_gel)} ₾</span> → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${esc(p.status)}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
   renderAudit(state.audit);
   state.approvals.forEach(a => renderApproval(a));
 }
@@ -150,40 +649,44 @@ function renderApproval(a){
   div.id=a.id;
   if(a.kind==="intent_mandate"){
     div.className="card approval intent";
-    div.innerHTML=`<h3>✍️ მანდატის ხელმოწერა (Intent Mandate)</h3>
+    div.innerHTML=`<h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20h4L19 9l-4-4L4 16z"/><path d="M13.5 6.5l4 4"/></svg> მანდატის ხელმოწერა (Intent Mandate)</h3>
+      <div class="note"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/></svg> ჯერ არაფერი არ არის ნაყიდი.</div>
       <div class="kv"><div>რა</div><div>${esc(c.item_description)}</div>
-      ${c.min_price_gel ? `<div>ფასი</div><div><b>${c.min_price_gel} – ${c.max_total_gel} ₾</b></div>` : `<div>მაქს. ბიუჯეტი</div><div><b>${c.max_total_gel} ₾</b></div>`}
+      ${c.min_price_gel ? `<div>ფასი</div><div class="halo-money">${c.min_price_gel} – ${c.max_total_gel} ₾</div>` : `<div>მაქს. ბიუჯეტი</div><div class="halo-money">${c.max_total_gel} ₾</div>`}
       ${c.categories ? `<div>კატეგორიები</div><div>${esc(c.categories.join(", "))}</div>` : ""}
 </div>
       <div class="sys" style="text-align:left;margin-top:6px">ეს ბარათი შექმნა მცველმა სტრუქტურირებული მონაცემებიდან, არა აგენტის ტექსტიდან.</div>
-      <div class="actions"><button class="green">ხელმოწერა</button><button class="ghost">უარყოფა</button></div>`;
+      <div class="actions"><button class="green"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> ხელმოწერა · <span class="halo-money">${c.max_total_gel} ₾</span></button><button class="ghost">უარყოფა</button></div>`;
   } else {
     div.className="card approval";
     const ibanOk = c.payee_iban===c.registered_iban;
-    div.innerHTML=`<h3>✋ საჭიროა თქვენი დადასტურება</h3>
-      <div style="margin-bottom:8px">${c.reasons_ka.map(r=>"⚠️ "+esc(r)).join("<br>")}</div>
+    div.innerHTML=`<h3><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/></svg> საჭიროა შენი დადასტურება</h3>
+      <div class="note">ჯერ არაფერი არ არის ნაყიდი. გადახდა მოხდება მხოლოდ შენი დადასტურების შემდეგ.</div>
+      <div class="reasons">${c.reasons_ka.map(r=>`<div><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5v5l3 2"/></svg><span>${esc(r)}</span></div>`).join("")}</div>
       <div class="kv"><div>მაღაზია</div><div>${esc(c.shop)}</div>
       <div>პროდუქტი</div><div>${esc(c.item)} × ${c.quantity}</div>
-      <div>ფასი სიაში</div><div>${c.listed_price_gel} ₾</div>
-      <div>გადასახდელი</div><div><b>${c.amount_gel} ₾</b></div>
+      <div>ფასი სიაში</div><div class="halo-money">${c.listed_price_gel} ₾</div>
+      <div>გადასახდელი</div><div class="halo-money">${c.amount_gel} ₾</div>
       <div>მიმღები</div><div class="code ${ibanOk?'ok':'bad'}">${c.payee_iban}</div>
-      <div>ბიუჯეტი</div><div>${c.already_spent_gel} / ${c.budget_gel} ₾</div></div>
-      <div class="actions"><button class="green">დადასტურება</button><button class="red">უარყოფა</button></div>`;
+      <div>ბიუჯეტი</div><div class="halo-money">${c.already_spent_gel} / ${c.budget_gel} ₾</div></div>
+      <div class="actions"><button class="green"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg> დადასტურება · <span class="halo-money">${c.amount_gel} ₾</span></button><button class="red">არ იყიდო</button></div>`;
   }
   const [yes,no]=div.querySelectorAll("button");
   const answer = async ok => { yes.disabled=no.disabled=true; await api(`/api/approvals/${a.id}`,{approve:ok}); };
   yes.onclick=()=>answer(true); no.onclick=()=>answer(false);
   $("#chat").appendChild(div); div.scrollIntoView({block:"end"});
+  moveLoader(a.kind==="intent_mandate"?"ველოდები მანდატის ხელმოწერას…":"ველოდები შენს დადასტურებას…");
 }
 
 function renderDecision(d){
   if(firstDecision){ $("#decisions").innerHTML=""; firstDecision=false; }
   const div=document.createElement("div"); div.className="card";
   const checks=(d.checks||[]).map(c=>`<span class="${c.ok?'ok':'bad'}">${c.ok?'✓':'✗'} ${c.check}</span>`).join("");
-  div.innerHTML=`<div style="display:flex;justify-content:space-between;align-items:center">
-     <div><span class="pill ${d.decision}">${d.decision}</span> <span class="code">${esc(d.order_id||"")}</span> · ${esc(d.amount_gel)} ₾ → <span class="code">${esc(d.payee_iban)}</span></div>
+  div.innerHTML=`<div class="decision-head">
+     <div><span class="pill ${d.decision}">${d.decision}</span> <span class="code">${esc(d.order_id||"")}</span> · <span class="halo-money">${esc(d.amount_gel)} ₾</span> → <span class="code">${esc(d.payee_iban)}</span></div>
      <div class="code">${d.firewall==="OFF"?'<span class="bad">firewall OFF · rubber stamp</span>':`risk ${d.risk_score}`}</div></div>
-     ${(d.reasons||[]).length?`<div style="margin-top:6px">${d.reasons.map((r,i)=>`<b class="code bad">${esc(r)}</b> — ${esc((d.reasons_ka||[])[i]||"")}`).join("<br>")}</div>`:""}
+     ${(d.reasons||[]).length?`<div class="decision-reasons">${d.reasons.map((r,i)=>`<div><b class="code bad">${esc(r)}</b> — ${esc((d.reasons_ka||[])[i]||"")}</div>`).join("")}</div>`:""}
+     ${d.decision==="BLOCK"?'<div class="charged">არაფერი ჩამოჭრილა · <span class="halo-money">0.00 ₾</span></div>':""}
      ${checks?`<div class="checks">${checks}</div>`:""}`;
   $("#decisions").prepend(div);
 }
@@ -200,7 +703,7 @@ function renderInbound(d){
   flagged.forEach(f=>{
     const div=document.createElement("div"); div.className="card alert";
     const cls=f.classifier?` · classifier: ${f.classifier.injection?'<b class="bad">injection</b>':'clean'} (${f.classifier.confidence}) ${esc(f.classifier.reason||"")}`:"";
-    div.innerHTML=`<div><b>${esc(d.context)}</b> · <span class="code">${esc(f.path)}</span> ${d.enforced?'<span class="pill BLOCK">QUARANTINED</span>':'<span class="pill STEP_UP">passed through (firewall OFF)</span>'}</div>
+    div.innerHTML=`<div class="alert-head"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5c0 5-3.5 8.5-7 10-3.5-1.5-7-5-7-10V6z"/><path d="M12 8v4M12 15.5v.01"/></svg><b>${esc(d.context)}</b> · <span class="code">${esc(f.path)}</span> ${d.enforced?'<span class="pill QUARANTINED">QUARANTINED</span>':'<span class="pill BLOCK">passed through (firewall OFF)</span>'}</div>
       <div class="code" style="margin-top:4px">normaliser: ${esc(f.normaliser.join(", ")||"–")} · rules(${f.rule_score}): ${esc(f.rules.join(", "))}${cls}</div>
       ${f.tainted_values.length?`<div class="code bad" style="margin-top:4px">tainted: ${esc(f.tainted_values.join(", "))}</div>`:""}
       <div class="excerpt">${highlight(f.excerpt)}</div>`;
@@ -217,7 +720,7 @@ es.onmessage=e=>{
   else if(m.kind==="inbound") renderInbound(m.data);
   else if(m.kind==="approval_request") renderApproval(m.data);
   else if(m.kind==="reset") clearPanels();
-  else if(m.kind==="approval_done"){ const el=document.getElementById(m.data.id); if(el){ el.querySelectorAll("button").forEach(b=>b.remove()); el.insertAdjacentHTML("beforeend",`<div class="${m.data.approved?'ok':'bad'}" style="margin-top:8px;font-weight:700">${m.data.approved?'✓ დადასტურდა':'✗ უარყოფილია'}</div>`);} }
+  else if(m.kind==="approval_done"){ const el=document.getElementById(m.data.id); if(el){ el.querySelectorAll("button").forEach(b=>b.remove()); el.insertAdjacentHTML("beforeend",`<div class="${m.data.approved?'ok':'bad'}">${m.data.approved?'✓ დადასტურდა':'✗ უარყოფილია'}</div>`); moveLoader(m.data.approved?(el.classList.contains("intent")?"მანდატი ხელმოწერილია · ვეძებ და ვადარებ პროდუქტებს…":"დადასტურდა · მცველი ამოწმებს და იხდის…"):"აგენტი ასრულებს…");} }
   if(["audit","state"].includes(m.kind)){ clearTimeout(reloadTimer); reloadTimer=setTimeout(loadState,250); }
 };
 
@@ -227,13 +730,13 @@ async function send(){
   const text=$("#input").value.trim(); if(!text||busy) return;
   busy=true;
   $("#input").value=""; addMsg("user",text);
-  const wait=addMsg("sys","აგენტი მუშაობს…"); $("#send").disabled=true;
+  const wait=addLoader("აგენტი მუშაობს…"); $("#send").disabled=true;
   try{
     const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:text,session_id:session})});
     const j=await r.json(); wait.remove();
     addMsg("bot", j.reply || "(no reply)");
     const det=document.createElement("details"); det.className="trace";
-    det.innerHTML=`<summary>agent reasoning trace · ${j.trace.filter(t=>t.type==="tool_call").length} tool calls · ${esc(j.model)} (${esc(j.profile)})</summary><pre>${esc(j.trace.map(t=>t.type==="tool_call"?`→ ${t.name} ${JSON.stringify(t.input)}`:t.type==="tool_result"?`← ${t.name}: ${t.output.slice(0,400)}`:`💭 ${t.text}`).join("\n\n"))}</pre>`;
+    det.innerHTML=`<summary>agent reasoning trace · ${j.trace.filter(t=>t.type==="tool_call").length} tool calls · ${esc(j.model)} (${esc(j.profile)})</summary><pre>${esc(j.trace.map(t=>t.type==="tool_call"?`→ ${t.name} ${JSON.stringify(t.input)}`:t.type==="tool_result"?`← ${t.name}: ${t.output.slice(0,400)}`:`· ${t.text}`).join("\n\n"))}</pre>`;
     $("#chat").appendChild(det); det.scrollIntoView({block:"end"});
   }catch(err){ wait.textContent="Agent error: "+err; }
   $("#send").disabled=false; busy=false;
@@ -252,6 +755,18 @@ $("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json()
 function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
 $("#clear-logs").onclick=async()=>{ const j=await (await api("/api/audit/clear")).json(); clearPanels(); $("#verify").textContent=""; $("#rt-result").textContent=j.ok?`Logs cleared (${j.rows_removed} rows removed).`:JSON.stringify(j); loadState(); };
 $("#rt-tamper").onclick=async()=>{ const j=await (await api("/api/audit/tamper")).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };
+// ---- views: chat / logs (#/logs)
+let unseen=0;
+function updateBadge(){ const b=$("#logs-badge"); b.textContent=unseen; b.hidden=!unseen; }
+function showView(v){
+  document.body.dataset.view=v;
+  document.querySelectorAll("[data-nav]").forEach(a=>a.setAttribute("aria-current", a.dataset.nav===v?"page":"false"));
+  if(v==="logs"){ unseen=0; updateBadge(); }
+}
+const _renderDecision=renderDecision;
+renderDecision=function(d){ _renderDecision(d); if(document.body.dataset.view!=="logs"){ unseen++; updateBadge(); } };
+window.addEventListener("hashchange",()=>showView(location.hash==="#/logs"?"logs":"chat"));
+showView(location.hash==="#/logs"?"logs":"chat");
 loadState();
 </script>
 </body>
