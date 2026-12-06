@@ -108,7 +108,6 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
 </main>
 
 <script>
-const AGENT = "http://127.0.0.1:8001";
 const TOKEN = "__MTSVELI_TOKEN__";
 const api = (url, body) => fetch(url, {method:"POST", headers:{"Content-Type":"application/json","X-Mtsveli-Token":TOKEN}, body:JSON.stringify(body||{})});
 const $ = s => document.querySelector(s);
@@ -231,7 +230,7 @@ async function send(){
   $("#input").value=""; addMsg("user",text);
   const wait=addMsg("sys","აგენტი მუშაობს…"); $("#send").disabled=true;
   try{
-    const r=await fetch(AGENT+"/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:text,session_id:session})});
+    const r=await fetch("/api/chat",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:text,session_id:session})});
     const j=await r.json(); wait.remove();
     addMsg("bot", j.reply || "(no reply)");
     const det=document.createElement("details"); det.className="trace";
@@ -242,7 +241,7 @@ async function send(){
 }
 $("#send").onclick=send;
 $("#input").addEventListener("keydown",e=>{ if(e.key==="Enter") send(); });
-$("#reset").onclick=async()=>{ await fetch(AGENT+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; };
+$("#reset").onclick=async()=>{ await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; };
 
 // ---- controls
 $("#switch").onclick=async()=>{ await api("/api/mode",{on:!state.firewall_on}); loadState(); };
@@ -250,7 +249,7 @@ $("#verify-btn").onclick=async()=>{ const v=await (await fetch("/api/audit/verif
 $("#rt-hijack").onclick=async()=>{ $("#rt-result").textContent="running…"; const j=await (await api("/api/redteam/hijacked-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
 $("#rt-decline").onclick=async()=>{ await api("/api/rail/decline-next"); $("#rt-result").textContent="Next payment will be declined by the bank."; };
 $("#rt-overlimit").onclick=async()=>{ $("#rt-result").textContent="waiting for the shopper's approval card…"; const j=await (await api("/api/redteam/overlimit-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
-$("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch(AGENT+"/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
+$("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
 function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
 $("#rt-tamper").onclick=async()=>{ const j=await (await api("/api/audit/tamper")).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };
 loadState();
