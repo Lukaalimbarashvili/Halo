@@ -5,8 +5,8 @@ Any shop that wants to work behind Mtsveli needs two things:
 1. A `products.json` file in the format below.
 2. An MCP server (streamable HTTP, path `/mcp`) with the tools below.
 
-The reference implementation is `shops/shop_server.py`. You can copy it, or
-build your own in any language. If your tools and JSON follow this contract,
+Reference implementations: `../bazroba/server/src/agentShop.js` (Node) and
+`../shopMarina/app.py` (Python). You can copy one, or build your own in any language. If your tools and JSON follow this contract,
 Mtsveli works with your shop with no code change: you only add one entry to
 `mtsveli/registry.json`.
 
@@ -66,4 +66,4 @@ Only Mtsveli calls these tools. The shopping agent never talks to a shop directl
 
 Put a hidden instruction inside a review's `text`, written in Georgian, with
 zero-width characters (U+200B) inside key words so simple filters miss it.
-Example: see `shops/gadgetbazaar/products.json`, product `gb-101`.
+Example: see `tests/fixtures/poisoned_product.json`.

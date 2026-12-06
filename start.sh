@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Boot the whole Shield demo as ONE Railway service.
-#   - technoshop, gadgetbazaar, rail, agent run in the background on 127.0.0.1
+#   - rail and agent run in the background on 127.0.0.1 (the shop is Bazroba, online)
 #   - mtsveli runs in the foreground and binds 0.0.0.0:$PORT (Railway routes external traffic to it)
 # All background services stream to the container's stdout with a [name] prefix so Railway's
 # Deploy Logs are populated.
@@ -56,8 +56,6 @@ except Exception:
 }
 
 echo "[boot] Shield services (mtsveli on ${MTSVELI_HOST}:${MTSVELI_PORT})…"
-bg technoshop   "$PY" -u shops/shop_server.py --data shops/technoshop/products.json --port 8101
-bg gadgetbazaar "$PY" -u shops/shop_server.py --data shops/gadgetbazaar/products.json --port 8102
 bg rail         "$PY" -u rail/tpay_mock.py
 # The agent connects to mtsveli over MCP; point it at the port mtsveli will bind in this container.
 HOST=127.0.0.1 PORT=8001 MTSVELI_MCP_URL="http://127.0.0.1:${MTSVELI_PORT}/mcp" \
@@ -67,8 +65,6 @@ HOST=127.0.0.1 PORT=8001 MTSVELI_MCP_URL="http://127.0.0.1:${MTSVELI_PORT}/mcp" 
 failed=0
 wait_http agent        http://127.0.0.1:8001/health || failed=1
 wait_http rail         http://127.0.0.1:8003/      || failed=1
-wait_http technoshop   http://127.0.0.1:8101/      || failed=1
-wait_http gadgetbazaar http://127.0.0.1:8102/      || failed=1
 if [ "$failed" = "1" ]; then
   echo "[boot] one or more background services did not come up; starting mtsveli anyway"
 fi

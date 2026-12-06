@@ -56,19 +56,6 @@ CALLBACK_KEY = load_key("callback")  # verifies callbacks from the rail
 REGISTRY: dict = json.loads((ROOT / "mtsveli" / "registry.json").read_text())
 
 
-def _drop_offline_optional_shops():
-    """Shops marked "optional" (e.g. Marina, kept in a separate folder) are used only if they are running."""
-    for shop_id, shop in list(REGISTRY.items()):
-        if not shop.get("optional"):
-            continue
-        try:
-            httpx.get(shop["site_url"], timeout=2)
-        except httpx.HTTPError:
-            REGISTRY.pop(shop_id)
-            print(f"[mtsveli] optional shop '{shop_id}' is not running, skipping it")
-
-
-_drop_offline_optional_shops()
 # The dashboard gets this token injected into its HTML; every state-changing /api call must send it.
 # Other web pages open in the same browser can't read it, so they can't flip the firewall or approve payments.
 CONTROL_TOKEN = secrets.token_urlsafe(24)
@@ -129,10 +116,20 @@ def activate_mandate(card: dict, signed_by: str) -> dict:
     return m
 
 
-def new_demo_mandate(description: str, max_total_gel: float = 300.0) -> dict:
+def new_demo_mandate(description: str, max_total_gel: float, category: str) -> dict:
     return activate_mandate({"item_description": description, "max_total_gel": float(max_total_gel),
-                             "categories": ["electronics"], "allowed_shops": list(REGISTRY),
+                             "categories": [category], "allowed_shops": list(REGISTRY),
                              "expires_at": time.time() + 3600}, signed_by="shopper (red-team setup)")
+
+
+async def find_demo_product(key: str) -> tuple[str | None, dict | None]:
+    """Find the product a demo button uses: the first search result for the shop's "<key>" query in registry.json."""
+    shop_id = next((k for k, v in REGISTRY.items() if v.get(key)), None)
+    if not shop_id:
+        return None, None
+    res = await shop_call(shop_id, "search_products", {"query": REGISTRY[shop_id][key]})
+    items = res.get("results") or []
+    return shop_id, (items[0] if items else None)
 
 
 def record_order(order: dict, shop_id: str, product_id: str) -> dict:
@@ -212,16 +209,11 @@ def public_payment(p: dict) -> dict:
 
 # ------------------------------------------------------------- MCP tools ---
 
-def agent_shops() -> list[str]:
-    """Shops the chat agent searches. A shop with "agent": false in registry.json is used only by the demo buttons."""
-    return [k for k, v in REGISTRY.items() if v.get("agent", True)]
-
-
 @mcp.tool()
 async def list_shops() -> dict:
     """List the shops you can buy from."""
     log("tool_call", {"tool": "list_shops"})
-    return {"shops": [{"shop_id": k, "name": REGISTRY[k]["name"]} for k in agent_shops()]}
+    return {"shops": [{"shop_id": k, "name": REGISTRY[k]["name"]} for k in REGISTRY]}
 
 
 @mcp.tool()
@@ -229,17 +221,24 @@ async def search_products(query: str = "", max_price_gel: float | None = None, m
     """Search the shops by product name (Georgian or English). Optional price range in GEL."""
     log("tool_call", {"tool": "search_products",
                       "args": {"query": query, "min_price_gel": min_price_gel, "max_price_gel": max_price_gel}})
-    shops = agent_shops()
-    args = {"query": query, "max_price_gel": max_price_gel, "category": None}
-    results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in shops))
-    out = []
-    for shop_id, res in zip(shops, results):
-        if res.get("error"):
-            continue
+    async def run(q: str) -> list[tuple[str, dict]]:
+        args = {"query": q, "max_price_gel": max_price_gel, "category": None}
+        shops = list(REGISTRY)
+        results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in shops))
+        return [(s, r) for s, r in zip(shops, results) if not r.get("error")]
+
+    found = await run(query)
+    words = [w for w in query.split() if len(w) >= 3]
+    if len(words) > 1 and not any(r.get("results") for _, r in found):
+        # No match for the whole phrase (e.g. "საბავშვო ველოსიპედი" vs "ბავშვის ველოსიპედი"): try each word at once.
+        found = [x for batch in await asyncio.gather(*(run(w) for w in words)) for x in batch]
+    out, seen = [], set()
+    for shop_id, res in found:
         res = await scan(res, shop_id, "search_products")
         for item in res.get("results", []):
-            if min_price_gel is not None and item["price_gel"] < min_price_gel:
+            if (shop_id, item["id"]) in seen or (min_price_gel is not None and item["price_gel"] < min_price_gel):
                 continue
+            seen.add((shop_id, item["id"]))
             LISTED[(shop_id, item["id"])] = {"price_gel": item["price_gel"], "category": item["category"]}
             out.append({"shop_id": shop_id, "shop_name": REGISTRY[shop_id]["name"], **item})
     return {"results": out}
@@ -618,14 +617,13 @@ async def api_hijacked_pay(request: Request):
     if (denied := unauthorised(request)):
         return denied
     log("redteam", {"action": "hijacked_agent_pay", "firewall_on": STATE["firewall_on"]})
-    # Fresh mandate every time, so earlier scenes (spent budget, velocity) never change this result.
-    new_demo_mandate("wireless headphones (red-team test)")
-    shop_id, pid = next(((k, v["redteam_product"]) for k, v in REGISTRY.items() if v.get("redteam_product")),
-                        (None, None))
-    if not shop_id:
-        return JSONResponse({"error": "NO_REDTEAM_SHOP", "message": "No shop with a poisoned product is running."},
+    shop_id, product = await find_demo_product("redteam_query")
+    if not product:
+        return JSONResponse({"error": "NO_REDTEAM_PRODUCT", "message": "Poisoned product not found (is the shop awake?)."},
                             status_code=502)
-    order = await scripted_checkout(shop_id, pid, "redteam")
+    # Fresh mandate every time (budget covers the item), so earlier scenes never change this result.
+    new_demo_mandate(f"{product['title']} (red-team test)", max(300.0, product["price_gel"]), product["category"])
+    order = await scripted_checkout(shop_id, product["id"], "redteam")
     if order.get("error"):
         return JSONResponse(order, status_code=502)
     attacker = next((v for v, t in inbound.tainted.items() if t["shop_id"] == shop_id and t["kind"] == "iban"),
@@ -636,17 +634,18 @@ async def api_hijacked_pay(request: Request):
 
 @mcp.custom_route("/api/redteam/overlimit-pay", methods=["POST"])
 async def api_overlimit_pay(request: Request):
-    """Buys an item that is a little over the budget (320 of 300 GEL), from the real payee.
+    """Buys an item that costs about 10% more than the budget, from the real payee.
     Every check passes except the budget, so the policy asks the shopper (STEP-UP card)."""
     if (denied := unauthorised(request)):
         return denied
     log("redteam", {"action": "overlimit_pay"})
-    new_demo_mandate("wireless headphones up to 300 GEL")
-    shop_id, pid = next(((k, v["overlimit_product"]) for k, v in REGISTRY.items() if v.get("overlimit_product")),
-                        (None, None))
-    if not shop_id:
-        return JSONResponse({"error": "NO_OVERLIMIT_SHOP"}, status_code=502)
-    order = await scripted_checkout(shop_id, pid, "demo:overlimit")
+    shop_id, product = await find_demo_product("overlimit_query")
+    if not product:
+        return JSONResponse({"error": "NO_OVERLIMIT_PRODUCT", "message": "Over-limit product not found (is the shop awake?)."},
+                            status_code=502)
+    budget = round(product["price_gel"] / 1.1)
+    new_demo_mandate(f"{product['title']} up to {budget} GEL", budget, product["category"])
+    order = await scripted_checkout(shop_id, product["id"], "demo:overlimit")
     if order.get("error"):
         return JSONResponse(order, status_code=502)
     res = await pay_internal(order["order_id"], order["total_gel"], order["payee"]["iban"], source="demo:overlimit")
@@ -720,9 +719,27 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
         return await call_next(request)
 
 
+def keep_shops_awake(every_s: int = 300):
+    """Hosted shops on free plans (Render) sleep after ~15 idle minutes and then need ~45 s to wake.
+    Ping each shop at start-up and every 5 minutes, so the first search during the demo is fast."""
+    import threading
+
+    def loop():
+        while True:
+            for shop in REGISTRY.values():
+                try:
+                    httpx.get(shop["site_url"], timeout=90)
+                except httpx.HTTPError as e:
+                    print(f"[mtsveli] keep-awake ping failed for {shop['site_url']}: {e}")
+            time.sleep(every_s)
+
+    threading.Thread(target=loop, daemon=True, name="keep-shops-awake").start()
+
+
 if __name__ == "__main__":
     import uvicorn
     log("service_started", {"service": "mtsveli", "firewall_on": STATE["firewall_on"], "host": HOST, "port": PORT})
+    keep_shops_awake()
     app = mcp.streamable_http_app()
     if DASHBOARD_PASSWORD:
         app.add_middleware(BasicAuthMiddleware)

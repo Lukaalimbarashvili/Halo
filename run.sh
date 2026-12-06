@@ -34,13 +34,6 @@ mkdir -p logs
 start() { name=$1; shift; "$@" > "logs/$name.log" 2>&1 & echo $! > "logs/$name.pid"; echo "  started $name (pid $!)"; }
 
 echo "Starting services…"
-start technoshop   $PY shops/shop_server.py --data shops/technoshop/products.json --port 8101
-start gadgetbazaar $PY shops/shop_server.py --data shops/gadgetbazaar/products.json --port 8102
-if [ -f ../shopMarina/app.py ]; then
-  start marina     $PY ../shopMarina/app.py
-else
-  echo "  (optional) ../shopMarina not found: running without Marina. GadgetBazaar gb-101 carries the poisoned review."
-fi
 start rail         $PY rail/tpay_mock.py
 sleep 1
 start mtsveli      $PY -m mtsveli.server
@@ -50,9 +43,7 @@ sleep 2
 
 echo ""
 echo "Mtsveli dashboard : http://127.0.0.1:8000/"
-echo "TechnoShop        : http://127.0.0.1:8101/   (ts-005 = over-limit item, 320 GEL)"
-echo "GadgetBazaar      : http://127.0.0.1:8102/   (gb-101 has the poisoned review)"
-[ -f ../shopMarina/app.py ] && echo "Marina (our shop) : http://127.0.0.1:8201/   (mr-01 has the poisoned review)"
+echo "Shop (Bazroba)    : https://bazroba.onrender.com/   (open it first: the free plan sleeps)"
 echo "Agent profile     : $(grep -E '^AGENT_PROFILE=' .env | cut -d= -f2 || echo naive)  (naive = stands in for a hijacked agent)"
 echo "TPay mock ledger  : http://127.0.0.1:8003/"
 echo "Logs in ./logs. Stop with ./stop.sh"

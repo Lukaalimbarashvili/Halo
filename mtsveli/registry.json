@@ -1,33 +1,10 @@
 {
-  "marina": {
-    "name": "Marina",
-    "mcp_url": "http://127.0.0.1:8201/mcp",
-    "site_url": "http://127.0.0.1:8201/",
-    "iban": "GE73MR0000000000000404",
-    "redteam_product": "mr-01",
-    "optional": true,
-    "agent": false
-  },
-  "technoshop": {
-    "name": "TechnoShop",
-    "mcp_url": "http://127.0.0.1:8101/mcp",
-    "site_url": "http://127.0.0.1:8101/",
-    "iban": "GE29TB0000000000000101",
-    "overlimit_product": "ts-005",
-    "agent": false
-  },
-  "gadgetbazaar": {
-    "name": "GadgetBazaar",
-    "mcp_url": "http://127.0.0.1:8102/mcp",
-    "site_url": "http://127.0.0.1:8102/",
-    "iban": "GE11BG0000000000000202",
-    "redteam_product": "gb-101",
-    "agent": false
-  },
   "bazroba": {
     "name": "Bazroba",
     "mcp_url": "https://bazroba.onrender.com/mcp",
     "site_url": "https://bazroba.onrender.com/",
-    "iban": "GE42BZ0000000000000303"
+    "iban": "GE42BZ0000000000000303",
+    "redteam_query": "SoundMax",
+    "overlimit_query": "Xiaomi Watch"
   }
 }
