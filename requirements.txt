@@ -6,3 +6,6 @@ httpx>=0.27
 python-dotenv>=1.0
 openai>=1.40
 pytest>=8
+# Solana devnet rail (optional: without these the Solana rail shows as "off")
+solana>=0.36,<0.43
+solders>=0.26,<0.30

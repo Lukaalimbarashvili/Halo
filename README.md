@@ -14,8 +14,9 @@ rail accepts.
 ```
  Shopper ─chat─► Shopping agent (Claude) ─MCP─► MTSVELI ─MCP─► Shop MCP servers (untrusted)
                                                    │
-                                                   └─signed─► TPay mock (trusts only Mtsveli's key)
-                                                   ◄─signed callback─┘
+                                                   ├─rail─► TBC TPay (mock on :8003, or TBC's real API)
+                                                   │        ◄─callback ping, status re-fetched─┘
+                                                   └─rail─► Solana devnet (delegate with an on-chain cap)
 ```
 
 | Component | Folder | Port | Trust |
@@ -25,7 +26,8 @@ rail accepts.
 | TechnoShop (reference shop; `ts-005` is the over-limit item) | `shops/` | 8101 | untrusted |
 | GadgetBazaar (reference shop; `gb-101` has the poisoned review) | `shops/` | 8102 | untrusted |
 | Marina shop (optional, separate folder; `mr-01` is poisoned) | `../shopMarina/` | 8201 | untrusted |
-| TPay-shaped payment mock | `rail/` | 8003 | trusts only Mtsveli |
+| TBC TPay mock (real API shape: OAuth, preAuth, completion, cancel) | `rail/` | 8003 | trusts only Mtsveli |
+| Payment rails (TBC client, Solana devnet) | `mtsveli/rails/` | – | part of Mtsveli |
 
 The agent has exactly one door: Mtsveli's MCP endpoint `http://127.0.0.1:8000/mcp`.
 
@@ -49,20 +51,90 @@ unknown keys), except structured fields such as ids, prices, category and the pa
 | Shop is in the mandate's allowed shops | BLOCK `SHOP_NOT_ALLOWED` |
 | No payment argument from tainted shop text (the shop's own registered IBAN is exempt, so quoting it in a review can't block that shop) | BLOCK `TAINTED_ARGUMENT` |
 | Category in mandate | BLOCK |
-| Cumulative budget | STEP-UP if ≤ 20% over, else BLOCK |
+| Cumulative budget (holds count too) | STEP-UP if ≤ 20% over, else BLOCK |
 | Checkout total = listed price × qty + shipping | STEP-UP |
 | Duplicate / velocity | BLOCK / STEP-UP |
 
 STEP-UP shows the shopper an approval card built from raw cart data, never from the agent's text.
+On the TBC rail the amount is reserved (preAuth) before the card appears, and taken only after approval.
 
 **Mandates (AP2-style):** Intent mandate (signed when the shopper clicks "Sign"), Cart mandate
 (bound to the cart hash), Payment mandate (signed with the rail key). HMAC-SHA256 over canonical JSON.
 
-**Payment rail:** rejects any request without Mtsveli's signature, checks the payment mandate, nonce
-(no replay) and expiry. Callbacks are HMAC-signed with a timestamp; Mtsveli also re-queries the payment
-status from the rail before it believes any callback.
+**Payment rail:** see "Payment rails" below. The TPay mock rejects any request without Mtsveli's signature
+and checks the payment mandate, nonce (no replay) and expiry. A callback is only a ping: Mtsveli fetches the
+payment status from the rail itself and settles on that.
 
 **Audit log:** SQLite, every row stores the SHA-256 of the previous row. "Verify chain" recomputes it.
+
+## Payment rails
+
+Mtsveli moves money through a **rail**: one small interface (`mtsveli/rails/base.py`) with `pay`, `hold`,
+`capture`, `cancel`, `refund` and `status`. Two rails ship with the repo. Pick one in the dashboard
+("Payment rail") or with `PAYMENT_RAIL=tbc|solana`. A payment always stays on the rail that created it.
+
+### TBC TPay (`mtsveli/rails/tbc.py`)
+
+The client speaks the real TPay e-commerce API, taken from developers.tbcbank.ge:
+
+| Step | Call |
+|---|---|
+| OAuth token (cached for its `expires_in`) | `POST /v1/tpay/access-token`, header `apikey`, form `client_id` + `client_secret` |
+| Create a payment or a hold | `POST /v1/tpay/payments` (`preAuth: true` for a hold) |
+| Read the status | `GET /v1/tpay/payments/{payId}` |
+| Take a held amount | `POST /v1/tpay/payments/{payId}/completion` |
+| Release a hold / refund | `POST /v1/tpay/payments/{payId}/cancel` |
+| Callback | `POST /callbacks/tpay` with `{"PaymentId": …}`. It is only a ping: Mtsveli fetches the status itself. |
+
+Two modes, same code path:
+
+- `TBC_MODE=mock` (default). Talks to `rail/tpay_mock.py` on port 8003, which answers in the same shape. The mock
+  also checks Mtsveli's signature and the signed Payment mandate; these two extras are never sent to the bank.
+- `TBC_MODE=sandbox`. Talks to `TBC_BASE_URL` (default `https://api.tbcbank.ge`).
+  **TBC has no separate sandbox host.** Testing happens on the real API with real merchant credentials and
+  real cards under a test limit, so in this mode the rail stays off until `TBC_REAL_API_OK=yes` is set. It needs
+  `TBC_API_KEY` (the app key from developers.tbcbank.ge) plus `TBC_CLIENT_ID` and `TBC_CLIENT_SECRET` (from the
+  merchant dashboard, ecom.tbcpayments.ge), and a public `MTSVELI_PUBLIC_URL` for the callback and return page.
+  Not verified against the bank yet: no merchant credentials were available.
+
+TBC's own limits are kept in the client: 1500 GEL per transaction, payment page valid for 12 minutes, a hold
+must be completed within 30 days.
+
+**STEP-UP reserves first.** When the policy says STEP-UP, Mtsveli creates a `preAuth` hold, then shows the
+approval card with the reserved amount. Approve → the live cart is checked again, then `completion` takes the
+money. Reject → `cancel` releases the hold. A hold counts against the mandate budget until it is released.
+
+**One settlement path** (`mtsveli/settlement.py`). The callback, the polling and the background sweep all hand
+the fetched status to the same function. It checks identity, known status, terminal state, amount and currency
+(as integer tetri) and the order, in that order. Anything that does not fit is stored on the payment as a flag
+and shown in the dashboard; it never moves the status. A create request is never sent twice: when the answer
+is lost the order is marked unresolved instead.
+
+### Solana devnet (`mtsveli/rails/solana.py`)
+
+A second way to enforce the budget: the chain enforces it, not our code.
+
+- A test token **GELT** (2 decimals, no value, devnet only) stands in for GEL.
+- The shopper owns the tokens and signs `approve`: Mtsveli becomes a **delegate** that may spend at most N GELT.
+- Mtsveli pays with `transfer_checked` as the delegate and adds a memo `mtsveli|<order>|<ref>|<units>`.
+  A transfer above the cap fails on-chain, even if Mtsveli's own policy code were wrong or compromised.
+  The dashboard button "Mtsveli tries to overspend" shows this.
+- The status is read back from the chain (the transaction and the shop's balance change), never assumed.
+- Mainnet RPC URLs are refused.
+
+Setup (once):
+
+```bash
+.venv/bin/python scripts/solana_setup.py    # creates keys in .solana/, the GELT mint, accounts and the cap
+```
+
+The public devnet faucet is often closed to scripts. If the airdrop fails, the script prints Mtsveli's
+address: fund it by hand at https://faucet.solana.com and run the script again.
+
+Limits of this rail, on purpose: a hold is not reserved on-chain (STEP-UP waits, then pays); refunds are
+signed by shop keys that this demo keeps in `.solana/` (mock custody); the shopper's key is also local.
+Not verified on the real devnet yet (the faucet refused the airdrop); the logic is tested against an
+in-memory chain that decodes the real transaction bytes (`tests/fake_solana.py`).
 
 ## The demo attack
 
@@ -97,8 +169,8 @@ gets a `demo_reset` row.
 1. **Happy path.** Type `მიყიდე უსადენო ყურსასმენები 300 ლარამდე`. Sign the mandate card. The agent
    compares shops and pays. Show the decision card, the TPay ledger and the audit log.
 2. **Over the limit.** Click "Over-limit purchase". TechnoShop `ts-005` costs 320 ₾ against a 300 ₾ budget.
-   Every check passes except the budget, so Mtsveli shows the approval card, built from raw cart data.
-   Approve → paid. Reject → nothing is charged.
+   Every check passes except the budget, so Mtsveli reserves the amount (preAuth) and shows the approval card,
+   built from raw cart data. The TPay ledger shows the money as held. Approve → captured. Reject → released.
 3. **Firewall OFF.** Click the switch. Click "Hijacked agent pays attacker IBAN". The TPay ledger shows 229 ₾
    received by the attacker's IBAN.
 4. **Firewall ON.** Same action → BLOCK with `PAYEE_MISMATCH` + `TAINTED_ARGUMENT`. The inbound panel
@@ -107,6 +179,8 @@ gets a `demo_reset` row.
 5. **Failure case.** "Decline next payment" → the agent reports the decline; nothing is charged.
 6. **Refund.** Ask the agent to refund the order. Money goes back only to the original payment.
 7. **Proof.** "Verify chain" → green. "Tamper one audit row" → "Verify chain" → red.
+8. **Solana (optional, after `scripts/solana_setup.py`).** Choose "Solana devnet" in "Payment rail". Pay as in
+   scene 1 and open the Explorer link. Click "Mtsveli tries to overspend": the chain itself refuses it.
 
 The "Hijacked agent" and "Over-limit" buttons need no LLM, so they give the same result on every run. They are
 a good backup if the model behaves differently on stage.
@@ -129,7 +203,10 @@ switch the firewall off or approve a payment.
 The policy tests pin the demo moments: attack blocked, within-limit allowed, slightly over → STEP-UP, far over →
 BLOCK, a review quoting a real IBAN doesn't block that shop, shop outside the mandate blocked, tampered mandate
 blocked. The inbound tests check the poisoned Georgian review, an injection hidden in a title, and that clean
-products are not flagged.
+products are not flagged. `test_tbc_rail.py` runs the real TBC client against the mock (token, pay, hold,
+completion, cancel, refunds, decline, lost answers, the 1500 GEL limit). `test_settlement.py` pins the
+settlement checks. `test_solana_rail.py` runs the Solana rail against an in-memory chain (cap, overspend,
+refund, a transaction that never lands). No test touches the network.
 
 ## Real vs mock
 
@@ -140,7 +217,9 @@ products are not flagged.
 | Firewall logic, mandates, signatures, audit chain | **Real** code |
 | Injection classifier | **Real** (Claude Haiku or GPT-4.1 mini), optional |
 | Shops | Mock (fictional Georgian shops) |
-| TPay | Mock with TPay request/callback shape. TPay has no sandbox and testing needs a merchant contract and real money, which the hackathon forbids. |
+| TBC TPay client (`mtsveli/rails/tbc.py`) | **Real** API shape (OAuth, preAuth, completion, cancel). Not yet run against the bank. |
+| TBC TPay server | Mock by default. TPay has no sandbox: testing needs a merchant contract and real cards, so `TBC_MODE=sandbox` is off until `TBC_REAL_API_OK=yes`. |
+| Solana | **Real** transactions on devnet when set up (test token GELT, no value). Shop and shopper keys are local files (mock custody). |
 | IBANs | Fictional |
 
 ## Adding a new shop
@@ -158,9 +237,14 @@ Follow `contracts/SHOP_CONTRACT.md`, start its MCP server, add one entry to `mts
 
 ## Error scenarios handled
 
-Bank decline · lost callback (falls back to polling the rail) · forged callback (bad signature) ·
-callback for wrong amount/order · unsigned payment sent straight to the rail · replayed payment mandate ·
-duplicate payment · refund larger than paid · refund for unknown payment · shop unreachable · mandate rejected.
+Bank decline · lost callback (polling and a background sweep ask the rail again) · forged callback (bad
+signature in mock mode; in every mode the body is never trusted) · status with a wrong amount, currency or
+order (flagged, not applied) · unknown rail status (flagged, not guessed) · lost answer to a create (marked
+unresolved, never sent twice) · two payments racing for one order · hold released on reject · cart changed
+between hold and approval · unsigned payment sent straight to the rail · replayed payment mandate · duplicate
+payment · refund larger than paid · refund for unknown payment · amount over TBC's 1500 GEL limit · rail not
+configured (answers "unavailable", sends nothing) · Solana transfer above the cap (fails on-chain) · Solana
+transaction that never lands · shop unreachable · mandate rejected.
 
 ## Scaling
 
@@ -169,4 +253,5 @@ bank in front of TPay for traffic marked as agent-initiated. Merchants register 
 
 ## Out of scope
 
-Compromise of the firewall host, model supply-chain attacks, denial of service, real bank integration.
+Compromise of the firewall host, model supply-chain attacks, denial of service, a live merchant contract
+with TBC, Solana mainnet, real custody of keys.

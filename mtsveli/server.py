@@ -5,6 +5,9 @@
 - Inbound gate (normalise, rule scan, classifier, taint)
 - Outbound policy engine (deterministic, the only thing that can ALLOW)
 - AP2-style Intent / Cart / Payment mandates
+- Payment rails behind one interface: TBC TPay (mock or sandbox) and Solana devnet
+- STEP-UP reserves the amount first (TBC preAuth), then captures or releases it on the shopper's answer
+- One settlement path: every status comes from the rail's own answer, checked in integer tetri
 - Human-in-the-loop approvals, hash-chained audit log, signed callbacks, refunds
 - Dashboard + live event stream
 
@@ -35,16 +38,32 @@ from starlette.requests import Request  # noqa: E402
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse  # noqa: E402
 
 from common.crypto import hmac_hex, load_key, sha256_hex, verify_hmac  # noqa: E402
+from common.money import from_tetri, to_tetri  # noqa: E402
+from mtsveli import settlement  # noqa: E402
 from mtsveli.audit import AuditLog  # noqa: E402
 from mtsveli.inbound import InboundGate  # noqa: E402
 from mtsveli.policy import REASONS_KA, evaluate, norm_iban  # noqa: E402
+from mtsveli.rails import RailError, build_rails  # noqa: E402
+from mtsveli.rails import base as rb  # noqa: E402
+from mtsveli.rails.tbc import EXPIRATION_MINUTES  # noqa: E402
 
 PORT = int(os.getenv("PORT", "8000"))
 HOST = os.getenv("HOST", "127.0.0.1")
 AGENT_URL = os.getenv("AGENT_URL", "http://127.0.0.1:8001")
-RAIL_URL = "http://127.0.0.1:8003"
-CALLBACK_URL = f"http://127.0.0.1:{PORT}/callbacks/tpay"  # rail lives next to us in the same container
+# Where a rail (and the payer's browser) can reach us. Locally the mock lives next to us; a real TBC
+# sandbox needs a public URL here (for example an ngrok or Railway address).
+PUBLIC_URL = (os.getenv("MTSVELI_PUBLIC_URL") or f"http://127.0.0.1:{PORT}").rstrip("/")
+CALLBACK_URL = f"{PUBLIC_URL}/callbacks/tpay"
+RETURN_URL = f"{PUBLIC_URL}/"
+TBC_MOCK_URL = (os.getenv("TBC_MOCK_URL") or "http://127.0.0.1:8003").rstrip("/")  # the mock's demo admin endpoints
 CALLBACK_MAX_AGE_S = 300
+
+SETTLE_WAIT_S = 8            # how long a pay call watches its own payment before answering PENDING
+POLL_EVERY_S = 2             # while watching: ask the rail this often if no callback arrives
+SWEEP_EVERY_S = 5            # background check of payments that are still pending
+PAYMENT_EXPIRY_MIN = EXPIRATION_MINUTES   # sent to TBC as expirationMinutes; after it a payment can no longer be paid
+# A pending payment is swept until it can no longer change: its expiry plus a 5-minute margin.
+SWEEP_MAX_TRIES = (PAYMENT_EXPIRY_MIN + 5) * 60 // SWEEP_EVERY_S
 
 DASHBOARD_USER = os.getenv("DASHBOARD_USER", "admin")
 DASHBOARD_PASSWORD = os.getenv("DASHBOARD_PASSWORD")  # unset -> dashboard is open (local dev default)
@@ -75,7 +94,13 @@ CONTROL_TOKEN = secrets.token_urlsafe(24)
 audit = AuditLog(str(ROOT / "mtsveli" / "mtsveli.db"))
 inbound = InboundGate()
 
-STATE = {"firewall_on": True, "active_mandate": None}
+RAILS: dict = build_rails(rail_key=RAIL_KEY, callback_url=CALLBACK_URL, return_url=RETURN_URL)
+DEFAULT_RAIL = (os.getenv("PAYMENT_RAIL") or "tbc").strip().lower()
+if DEFAULT_RAIL not in RAILS:
+    print(f"[mtsveli] PAYMENT_RAIL={DEFAULT_RAIL!r} is unknown, using tbc")
+    DEFAULT_RAIL = "tbc"
+
+STATE = {"firewall_on": True, "active_mandate": None, "rail": DEFAULT_RAIL}
 # Known categories. Categories seen in search results are also accepted, so a new shop needs no change here.
 CATEGORIES = ["electronics", "accessories", "kids", "home", "gift_cards", "clothing"]
 MANDATES: dict[str, dict] = {}
@@ -84,7 +109,9 @@ ORDERS: dict[str, dict] = {}
 LISTED: dict[tuple, dict] = {}
 PAYMENTS: dict[str, dict] = {}
 APPROVALS: dict[str, dict] = {}
+ORDER_LOCKS: dict[str, asyncio.Lock] = {}   # one payer per order at a time; a held lock answers IN_PROGRESS
 SUBSCRIBERS: set[asyncio.Queue] = set()
+BACKGROUND: dict = {"sweeper": None}
 
 mcp = FastMCP(
     "mtsveli",
@@ -204,12 +231,25 @@ async def ask_human(kind: str, card: dict, timeout: float = 300) -> bool:
 
 
 def mandate_spent(mandate_id: str) -> float:
-    return round(sum(p["amount_gel"] - p.get("refunded_gel", 0) for p in PAYMENTS.values()
-                     if p["mandate_id"] == mandate_id and p["status"] in ("Succeeded", "PartiallyRefunded", "Created")), 2)
+    """Money taken, held or in flight under a mandate, in GEL. Holds count, so two of them can't pass together."""
+    total = 0
+    for p in PAYMENTS.values():
+        if p["mandate_id"] != mandate_id or p["status"] not in rb.ACTIVE_STATUSES:
+            continue
+        taken = p["captured_tetri"] if p["status"] in (rb.SUCCEEDED, rb.PARTIALLY_REFUNDED) else p["amount_tetri"]
+        total += taken - p["refunded_tetri"]
+    return from_tetri(total)
+
+
+def order_is_taken(order_id: str) -> bool:
+    """True when the order already has money on it or in flight, or a create whose answer was lost."""
+    order = ORDERS.get(order_id) or {}
+    return bool(order.get("paid_by") or order.get("unresolved")) or any(
+        p["order_id"] == order_id and p["status"] in rb.ACTIVE_STATUSES for p in PAYMENTS.values())
 
 
 def public_payment(p: dict) -> dict:
-    return {k: v for k, v in p.items() if k != "event"}
+    return {k: v for k, v in p.items() if k not in ("event", "receipts")}
 
 
 # ------------------------------------------------------------- MCP tools ---
@@ -309,7 +349,11 @@ async def get_payment_status(payment_id: str) -> dict:
     """Current status of a payment made through Mtsveli."""
     log("tool_call", {"tool": "get_payment_status", "args": {"payment_id": payment_id}})
     p = PAYMENTS.get(payment_id)
-    return public_payment(p) if p else {"error": "PAYMENT_NOT_FOUND"}
+    if not p:
+        return {"error": "PAYMENT_NOT_FOUND"}
+    if p["status"] == rb.PENDING:
+        await refresh_from_rail(payment_id, via="status-tool")
+    return json.loads(json.dumps(public_payment(p), default=str))
 
 
 @mcp.tool()
@@ -321,35 +365,59 @@ async def refund(payment_id: str, amount_gel: float | None = None, reason: str =
         res = {"decision": "BLOCK", "reasons": ["UNKNOWN_PAYMENT"], "message_ka": "ეს გადახდა Mtsveli-ს გავლით არ შესრულებულა"}
         log("decision", {"action": "refund", **res})
         return res
-    left = round(p["amount_gel"] - p.get("refunded_gel", 0), 2)
-    amount = float(amount_gel) if amount_gel else left
-    if p["status"] not in ("Succeeded", "PartiallyRefunded") or amount <= 0 or amount > left:
-        res = {"decision": "BLOCK", "reasons": ["REFUND_NOT_ALLOWED"], "refundable_gel": left, "status": p["status"]}
+    left = p["captured_tetri"] - p["refunded_tetri"]
+    try:
+        amount = to_tetri(amount_gel) if amount_gel else left
+    except ValueError:
+        amount = 0
+    in_flight = p["refund_requested_tetri"] != p["refunded_tetri"]   # an earlier refund has no answer yet
+    if p["status"] not in (rb.SUCCEEDED, rb.PARTIALLY_REFUNDED) or amount <= 0 or amount > left or in_flight or p.get("flag"):
+        res = {"decision": "BLOCK", "reasons": ["REFUND_NOT_ALLOWED"], "refundable_gel": from_tetri(left), "status": p["status"]}
         log("decision", {"action": "refund", **res})
         return res
-    raw = json.dumps({"amount": amount}).encode()
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.post(f"{RAIL_URL}/v1/tpay/payments/{payment_id}/cancel", content=raw,
-                         headers={"Content-Type": "application/json", "X-Mtsveli-Signature": hmac_hex(RAIL_KEY, raw)})
-    res = r.json()
-    if r.status_code != 200:
-        log("refund_failed", {"payment_id": payment_id, "response": res})
-        return {"status": "REFUND_FAILED", **res}
-    p["refunded_gel"] = res["refunded_gel"]
-    p["status"] = res["status"]
-    log("refund_done", {"payment_id": payment_id, "order_id": p["order_id"], "amount_gel": amount, "status": p["status"],
-                        "reason": reason})
-    if p["status"] == "Refunded":
-        await shop_call(p["shop_id"], "confirm_payment", {"order_id": p["order_id"], "payment_id": payment_id, "status": "REFUNDED"})
-    broadcast("state", {})
+    p["refund_requested_tetri"] += amount
+    try:
+        receipt = await RAILS[p["rail"]].refund(payment_id, amount)
+    except RailError as e:
+        if not e.sent or e.code == "RAIL_REJECTED":          # the rail certainly did not do it
+            p["refund_requested_tetri"] -= amount
+            log("refund_failed", {"payment_id": payment_id, "error": str(e), "response": e.body})
+            return {"status": "REFUND_FAILED", "reason": str(e)}
+        flag_payment(p, "REFUND_UNRESOLVED", f"{e.code}: {e}", via="refund")   # maybe done: never send it again blindly
+        return {"status": "REFUND_UNRESOLVED", "message": "The rail did not answer. Do not retry; a human must check."}
+    await settle(payment_id, receipt, via="refund")
+    await wait_until(payment_id, lambda x: x["refunded_tetri"] == x["refund_requested_tetri"])
+    if p["refunded_tetri"] != p["refund_requested_tetri"]:
+        return {"status": "REFUND_PENDING", "payment_id": payment_id, "refunded_gel": p["refunded_gel"]}
+    log("refund_done", {"payment_id": payment_id, "order_id": p["order_id"], "amount_gel": from_tetri(amount),
+                        "status": p["status"], "rail": p["rail"], "reason": reason})
     return {"status": p["status"], "refunded_gel": p["refunded_gel"], "payment_id": payment_id}
 
 
 # ------------------------------------------------------- payment logic ---
 
+def blocked(reason: str, message_ka: str) -> dict:
+    return {"status": "BLOCKED", "decision": "BLOCK", "reasons": [reason], "message_ka": message_ka}
+
+
 async def pay_internal(order_id: str, amount_gel: float, payee_iban: str, source: str) -> dict:
+    """One payer per order at a time. The lock never waits: a second caller is told it is in progress."""
+    lock = ORDER_LOCKS.setdefault(order_id, asyncio.Lock())
+    if lock.locked():
+        return {"status": "IN_PROGRESS", "message": "A payment for this order is already being processed. Do not retry."}
+    async with lock:
+        return await _pay_locked(order_id, amount_gel, payee_iban, source)
+
+
+async def _pay_locked(order_id: str, amount_gel: float, payee_iban: str, source: str) -> dict:
     order = ORDERS.get(order_id)
     mandate_id = STATE["active_mandate"]
+    try:
+        amount_tetri = to_tetri(amount_gel)
+    except ValueError:
+        amount_tetri = 0
+    if amount_tetri <= 0:
+        return blocked("AMOUNT_INVALID", "თანხა არასწორია")
 
     if not STATE["firewall_on"]:
         # Rubber-stamp mode: no checks at all, Mtsveli signs whatever the agent asks for.
@@ -359,7 +427,8 @@ async def pay_internal(order_id: str, amount_gel: float, payee_iban: str, source
         broadcast("decision", {"order_id": order_id, "payee_iban": payee_iban, "amount_gel": amount_gel, "firewall": "OFF", **decision})
         if not order:
             return {"status": "ERROR", "message": "Unknown order"}
-        return await execute_payment(order, amount_gel, payee_iban, mandate_id, None)
+        p, err = await execute_payment(order, amount_tetri, payee_iban, mandate_id, None)
+        return err or payment_result(p)
 
     live = await shop_call(order["shop_id"], "get_order", {"order_id": order_id}) if order else None
     if live and live.get("error"):
@@ -372,11 +441,10 @@ async def pay_internal(order_id: str, amount_gel: float, payee_iban: str, source
         payee_iban=payee_iban, registry=REGISTRY, taint_info=inbound.is_tainted(payee_iban), listed_price=listed,
         spent_gel=mandate_spent(mandate_id) if mandate_id else 0.0,
         recent_payments=sum(1 for p in PAYMENTS.values() if p["mandate_id"] == mandate_id and p["created_at"] > hour_ago),
-        already_paid=any(p["order_id"] == order_id and p["status"] in ("Succeeded", "Created", "PartiallyRefunded")
-                         for p in PAYMENTS.values()),
+        already_paid=order_is_taken(order_id),
     )
     log("decision", {"source": source, "order_id": order_id, "amount_gel": amount_gel, "payee_iban": payee_iban,
-                     "firewall": "ON", **decision})
+                     "firewall": "ON", "rail": STATE["rail"], **decision})
     broadcast("decision", {"order_id": order_id, "payee_iban": payee_iban, "amount_gel": amount_gel, "firewall": "ON", **decision})
 
     if decision["decision"] == "BLOCK":
@@ -384,127 +452,308 @@ async def pay_internal(order_id: str, amount_gel: float, payee_iban: str, source
                 "message_ka": "; ".join(decision["reasons_ka"]),
                 "hint": "Do not retry with the same details. Use the payee from the shop's checkout, or choose another product/shop."}
 
-    approved_by = "mtsveli-policy"
-    if decision["decision"] == "STEP_UP":
-        snap = order["snapshot"]
-        item = snap["items"][0]
-        card = {  # built from raw data, never from the agent's words
-            "shop": REGISTRY[order["shop_id"]]["name"], "order_id": order_id, "item": item["title"],
-            "quantity": item["quantity"], "listed_price_gel": listed, "checkout_total_gel": snap["total_gel"],
-            "amount_gel": amount_gel, "payee_iban": norm_iban(payee_iban),
-            "registered_iban": REGISTRY[order["shop_id"]]["iban"],
-            "budget_gel": mandate["max_total_gel"], "already_spent_gel": mandate_spent(mandate_id),
-            "reasons": decision["reasons"], "reasons_ka": decision["reasons_ka"],
-        }
-        if not await ask_human("step_up", card):
-            return {"status": "DENIED_BY_SHOPPER", "reasons": decision["reasons"],
-                    "message_ka": "მომხმარებელმა გადახდა არ დაადასტურა"}
-        approved_by = "shopper"
+    if decision["decision"] == "ALLOW":
+        cart_mandate = sign_cart_mandate(order, mandate_id, payee_iban, approved_by="mtsveli-policy")
+        p, err = await execute_payment(order, amount_tetri, payee_iban, mandate_id, cart_mandate)
+        return err or payment_result(p)
 
+    # STEP-UP: reserve the amount first, then ask the shopper. Nothing is captured until they approve.
+    rail = RAILS[STATE["rail"]]
+    held, err = await execute_payment(order, amount_tetri, payee_iban, mandate_id, None, pre_auth=True)
+    if err:
+        return err
+    if held["status"] != rb.AUTHORIZED:
+        return payment_result(held)
+    snap = order["snapshot"]
+    item = snap["items"][0]
+    card = {  # built from raw data, never from the agent's words
+        "shop": REGISTRY[order["shop_id"]]["name"], "order_id": order_id, "item": item["title"],
+        "quantity": item["quantity"], "listed_price_gel": listed, "checkout_total_gel": snap["total_gel"],
+        "amount_gel": from_tetri(amount_tetri), "payee_iban": norm_iban(payee_iban),
+        "registered_iban": REGISTRY[order["shop_id"]]["iban"],
+        "budget_gel": mandate["max_total_gel"], "already_spent_gel": round(mandate_spent(mandate_id) - from_tetri(amount_tetri), 2),
+        "reasons": decision["reasons"], "reasons_ka": decision["reasons_ka"],
+        "rail": rail.name, "hold_payment_id": held["payId"], "held_gel": from_tetri(amount_tetri),
+        # TBC reserves the amount on the card (preAuth). Solana has no pre-authorisation: nothing is locked on-chain.
+        "funds_reserved": bool(rail.info().get("supports", {}).get("hold")),
+    }
+    if not await ask_human("step_up", card):
+        await release_hold(held, why="shopper rejected")
+        return {"status": "DENIED_BY_SHOPPER", "reasons": decision["reasons"], "payment_id": held["payId"],
+                "hold": held["status"], "message_ka": "მომხმარებელმა გადახდა არ დაადასტურა. თანხა არ ჩამოჭრილა."}
+
+    # The shopper may have taken minutes. Check that the shop did not change the cart meanwhile.
+    live = await shop_call(order["shop_id"], "get_order", {"order_id": order_id})
+    same = not live.get("error") and live.get("total_gel") == snap["total_gel"] and live.get("items") == snap["items"] \
+        and norm_iban((live.get("payee") or {}).get("iban")) == norm_iban(snap["payee"]["iban"])
+    if not same:
+        await release_hold(held, why="cart changed while waiting for approval")
+        log("decision", {"source": source, "order_id": order_id, "decision": "BLOCK", "reasons": ["CART_HASH_MISMATCH"],
+                         "stage": "before capture"})
+        return blocked("CART_HASH_MISMATCH", REASONS_KA["CART_HASH_MISMATCH"])
+
+    cart_mandate = sign_cart_mandate(order, mandate_id, payee_iban, approved_by="shopper", hold_payment_id=held["payId"])
+    held["cart_mandate_id"] = cart_mandate["id"]
+    await capture_hold(held, amount_tetri)
+    return payment_result(held)
+
+
+def sign_cart_mandate(order: dict, mandate_id: str | None, payee_iban: str, approved_by: str, **extra) -> dict:
     cart_mandate = sign({"type": "CartMandate", "id": f"cm_{secrets.token_hex(4)}", "intent_mandate_id": mandate_id,
-                         "order_id": order_id, "cart_hash": order["cart_hash"], "total_gel": order["snapshot"]["total_gel"],
-                         "payee_iban": norm_iban(payee_iban), "approved_by": approved_by, "created_at": time.time()},
-                        MANDATE_KEY)
+                         "order_id": order["order_id"], "cart_hash": order["cart_hash"],
+                         "total_gel": order["snapshot"]["total_gel"], "payee_iban": norm_iban(payee_iban),
+                         "approved_by": approved_by, "created_at": time.time(), **extra}, MANDATE_KEY)
     CART_MANDATES[cart_mandate["id"]] = cart_mandate
     log("cart_mandate_signed", {"cart_mandate": cart_mandate})
-    return await execute_payment(order, amount_gel, payee_iban, mandate_id, cart_mandate)
+    return cart_mandate
 
 
-async def execute_payment(order: dict, amount_gel: float, payee_iban: str, mandate_id: str | None,
-                          cart_mandate: dict | None) -> dict:
+async def execute_payment(order: dict, amount_tetri: int, payee_iban: str, mandate_id: str | None,
+                          cart_mandate: dict | None, pre_auth: bool = False) -> tuple[dict | None, dict | None]:
+    """Create one payment (or hold) on the chosen rail and watch it until the rail gives a result.
+    Returns (payment record, None) or (None, error answer). A create is sent once and never repeated."""
+    rail = RAILS[STATE["rail"]]
     payment_mandate = sign({
         "type": "PaymentMandate", "id": f"pm_{secrets.token_hex(4)}", "nonce": secrets.token_hex(8),
-        "order_id": order["order_id"], "amount_gel": float(amount_gel), "payee_iban": norm_iban(payee_iban),
+        "order_id": order["order_id"], "amount_gel": from_tetri(amount_tetri), "payee_iban": norm_iban(payee_iban),
+        "pre_auth": pre_auth, "rail": rail.name,
         "cart_mandate_id": cart_mandate["id"] if cart_mandate else None, "expires_at": time.time() + 300,
     }, RAIL_KEY)
     payee_name = order["snapshot"]["payee"]["name"] if norm_iban(payee_iban) == norm_iban(order["snapshot"]["payee"]["iban"]) else "unknown"
-    body = {"amount": {"currency": "GEL", "total": float(amount_gel)}, "merchantPaymentId": order["order_id"],
-            "callbackUrl": CALLBACK_URL, "preAuth": False, "language": "KA",
-            "payee": {"iban": norm_iban(payee_iban), "name": payee_name}, "paymentMandate": payment_mandate}
-    raw = json.dumps(body, ensure_ascii=False).encode()
     try:
-        async with httpx.AsyncClient(timeout=10) as c:
-            r = await c.post(f"{RAIL_URL}/v1/tpay/payments", content=raw,
-                             headers={"Content-Type": "application/json", "X-Mtsveli-Signature": hmac_hex(RAIL_KEY, raw)})
-    except httpx.HTTPError as e:
-        log("payment_error", {"order_id": order["order_id"], "error": str(e)})
-        return {"status": "ERROR", "message": "Payment rail unreachable. Nothing was charged."}
-    res = r.json()
-    if r.status_code != 200:
-        log("payment_rejected_by_rail", {"order_id": order["order_id"], "response": res})
-        return {"status": "REJECTED_BY_RAIL", **res}
+        receipt = await (rail.hold if pre_auth else rail.pay)(
+            reference=order["order_id"], amount_tetri=amount_tetri, description=f"Mtsveli {order['order_id']}",
+            payee={"iban": norm_iban(payee_iban), "name": payee_name}, shop_id=order["shop_id"],
+            payment_mandate=payment_mandate)
+    except RailError as e:
+        if e.code == "RAIL_REJECTED":
+            log("payment_rejected_by_rail", {"order_id": order["order_id"], "rail": rail.name, "reason": str(e), "response": e.body})
+            return None, {"status": "REJECTED_BY_RAIL", "rail": rail.name, "reason": str(e)}
+        if e.sent:
+            # The request may have reached the rail but we have no answer. Never send a second create for this
+            # order: that is how one order becomes two payments. A human has to look.
+            order["unresolved"] = True
+            log("payment_unresolved", {"order_id": order["order_id"], "rail": rail.name, "error": f"{e.code}: {e}"})
+            return None, {"status": "ERROR", "reason": "PAYMENT_UNRESOLVED",
+                          "message": "The payment rail did not answer. Do not retry this order; a human must check it."}
+        log("payment_error", {"order_id": order["order_id"], "rail": rail.name, "error": f"{e.code}: {e}"})
+        return None, {"status": "ERROR", "reason": e.code, "message": "Payment rail unavailable. Nothing was charged."}
 
-    pay_id = res["payId"]
-    PAYMENTS[pay_id] = {"payId": pay_id, "order_id": order["order_id"], "shop_id": order["shop_id"],
-                        "amount_gel": float(amount_gel), "payee_iban": norm_iban(payee_iban), "mandate_id": mandate_id,
-                        "payment_mandate_id": payment_mandate["id"], "status": "Created", "refunded_gel": 0.0,
-                        "created_at": time.time(), "event": asyncio.Event()}
-    log("payment_created", {"payment_id": pay_id, "order_id": order["order_id"], "amount_gel": amount_gel,
-                            "payee_iban": norm_iban(payee_iban), "payment_mandate": payment_mandate["id"]})
+    pay_id = receipt.rail_ref
+    p = PAYMENTS[pay_id] = {
+        "payId": pay_id, "rail": rail.name, "currency": rail.info().get("currency", "GEL"),
+        "order_id": order["order_id"], "shop_id": order["shop_id"],
+        "amount_gel": from_tetri(amount_tetri), "amount_tetri": amount_tetri, "capture_tetri": amount_tetri,
+        "captured_tetri": 0, "captured_gel": 0.0, "refunded_tetri": 0, "refunded_gel": 0.0, "refund_requested_tetri": 0,
+        "payee_iban": norm_iban(payee_iban), "mandate_id": mandate_id, "payment_mandate_id": payment_mandate["id"],
+        "cart_mandate_id": cart_mandate["id"] if cart_mandate else None,
+        "pre_auth": pre_auth, "status": rb.PENDING, "raw_status": receipt.raw_status, "approval_url": receipt.approval_url,
+        "tx": receipt.tx, "flag": None, "receipts": [], "sweeps": 0, "created_at": time.time(), "event": asyncio.Event()}
+    log("payment_created", {"payment_id": pay_id, "rail": rail.name, "order_id": order["order_id"],
+                            "amount_gel": p["amount_gel"], "pre_auth": pre_auth, "payee_iban": p["payee_iban"],
+                            "payment_mandate": payment_mandate["id"]})
     broadcast("state", {})
-    try:
-        await asyncio.wait_for(PAYMENTS[pay_id]["event"].wait(), 8)
-    except asyncio.TimeoutError:  # callback lost: ask the rail directly
-        await refresh_from_rail(pay_id, via="poll")
-    p = PAYMENTS[pay_id]
-    if p["status"] == "Succeeded":
-        return {"status": "PAID", "payment_id": pay_id, "order_id": p["order_id"], "amount_gel": p["amount_gel"],
-                "payee_iban": p["payee_iban"]}
-    if p["status"] == "Failed":
-        return {"status": "DECLINED", "payment_id": pay_id, "reason": p.get("resultCode", "DECLINED"),
-                "message_ka": "ბანკმა გადახდა უარყო (არასაკმარისი თანხა). არაფერი ჩამოიჭრა."}
-    return {"status": p["status"], "payment_id": pay_id}
+    ensure_sweeper()
+    await settle(pay_id, receipt, via="create")
+    await wait_until(pay_id, lambda x: x["status"] != rb.PENDING)
+    return p, None
 
 
-async def rail_status(pay_id: str) -> dict:
-    async with httpx.AsyncClient(timeout=10) as c:
-        r = await c.get(f"{RAIL_URL}/v1/tpay/payments/{pay_id}",
-                        headers={"X-Mtsveli-Signature": hmac_hex(RAIL_KEY, pay_id.encode())})
-    return r.json()
+def payment_result(p: dict) -> dict:
+    """What the agent (or a demo button) is told about a payment."""
+    out = {"payment_id": p["payId"], "order_id": p["order_id"], "rail": p["rail"], "amount_gel": p["amount_gel"]}
+    if p.get("flag"):
+        return {"status": "FLAGGED", **out, "reason": p["flag"]["code"],
+                "message_ka": "გადახდის შედეგი არ დასტურდება. ხელახლა არ სცადო, საჭიროა ადამიანის შემოწმება."}
+    if p["status"] == rb.SUCCEEDED:
+        return {"status": "PAID", **out, "payee_iban": p["payee_iban"], **({"tx": p["tx"]} if p.get("tx") else {})}
+    if p["status"] == rb.FAILED:
+        return {"status": "DECLINED", **out, "reason": p.get("resultCode") or "DECLINED",
+                "message_ka": "გადახდა უარყოფილია. არაფერი ჩამოიჭრა. ავტომატურად ხელახლა არ სცადო."}
+    if p["status"] == rb.PENDING:
+        return {"status": "PENDING", **out, "approval_url": p.get("approval_url"),
+                "message": "The payer has not completed the payment yet. Ask for the status later; do not pay again."}
+    return {"status": p["status"], **out}
+
+
+def flag_payment(p: dict, code: str, evidence: str, via: str):
+    """A flag is state, not a log line: it stays on the payment until a clean receipt replaces it."""
+    if (p.get("flag") or {}).get("code") == code:
+        return
+    p["flag"] = {"code": code, "evidence": evidence, "at": time.time(), "via": via}
+    log("payment_flagged", {"payment_id": p["payId"], "order_id": p["order_id"], "rail": p["rail"], "code": code,
+                            "evidence": evidence, "via": via})
+    broadcast("state", {})
+
+
+async def settle(pay_id: str, receipt: rb.RailPayment, via: str) -> dict:
+    """The only code that may change a payment's status. Callback, poll, sweep, capture, release and refund
+    all hand the rail's own answer here. Safe to call any number of times with the same receipt."""
+    p = PAYMENTS.get(pay_id)
+    if not p:
+        return {"ok": False, "reason": "UNKNOWN_PAYMENT"}
+    p["receipts"] = (p["receipts"] + [{"at": time.time(), "via": via, "receipt": receipt.raw or receipt.public()}])[-5:]
+    order = ORDERS.get(p["order_id"]) or {}
+    v = settlement.judge(p, receipt, order_paid_by_other=order.get("paid_by") not in (None, pay_id))
+    if v["verdict"] == "flag":
+        flag_payment(p, v["code"], v["evidence"], via)
+        p["event"].set()
+        return {"ok": False, "reason": v["code"]}
+    p["raw_status"] = receipt.raw_status
+    if receipt.tx:
+        p["tx"] = receipt.tx
+    if receipt.approval_url:
+        p["approval_url"] = receipt.approval_url
+    if v["verdict"] == "noop":
+        return {"ok": True, "status": p["status"]}
+
+    old = p["status"]
+    p.update(status=v["status"], captured_tetri=v["captured_tetri"], captured_gel=from_tetri(v["captured_tetri"]),
+             refunded_tetri=v["refunded_tetri"], refunded_gel=from_tetri(v["refunded_tetri"]), flag=None)
+    if receipt.error:
+        p["resultCode"] = receipt.error
+    base_row = {"payment_id": pay_id, "order_id": p["order_id"], "rail": p["rail"], "verified_via": via}
+    new = p["status"]
+    if new == rb.AUTHORIZED:
+        log("payment_held", {**base_row, "held_gel": p["amount_gel"]})
+    elif new == rb.SUCCEEDED and old != rb.SUCCEEDED:
+        order["paid_by"] = pay_id       # the order's single paying slot; checked by judge() before any second success
+        log("payment_succeeded", {**base_row, "amount_gel": p["captured_gel"], "payee_iban": p["payee_iban"],
+                                  **({"tx": p["tx"]} if p.get("tx") else {})})
+    elif new == rb.FAILED:
+        log("payment_failed", {**base_row, "reason": p.get("resultCode")})
+    elif new == rb.EXPIRED:
+        log("payment_expired", base_row)
+    elif new == rb.CANCELLED:
+        log("hold_released", {**base_row, "released_gel": p["amount_gel"]})
+    elif new in (rb.PARTIALLY_REFUNDED, rb.REFUNDED):
+        log("payment_refunded", {**base_row, "refunded_gel": p["refunded_gel"], "status": new})
+    broadcast("state", {})
+    p["event"].set()
+    # Tell the shop only after our own record is written; a shop that is down must not undo the truth about money.
+    if new == rb.SUCCEEDED and old != rb.SUCCEEDED:
+        await shop_call(p["shop_id"], "confirm_payment", {"order_id": p["order_id"], "payment_id": pay_id, "status": "PAID"})
+    elif new == rb.REFUNDED:
+        await shop_call(p["shop_id"], "confirm_payment", {"order_id": p["order_id"], "payment_id": pay_id, "status": "REFUNDED"})
+    return {"ok": True, "status": new}
 
 
 async def refresh_from_rail(pay_id: str, via: str) -> dict:
-    """Never trust a callback alone: the rail's own answer is the only truth."""
+    """Never trust a callback alone: the rail's own answer is the only truth. A payment is always asked
+    about on the rail its record names, whatever rail is selected now."""
     p = PAYMENTS.get(pay_id)
-    st = await rail_status(pay_id)
-    if not p or st.get("error"):
+    if not p:
         return {"ok": False, "reason": "UNKNOWN_PAYMENT"}
-    if st.get("merchantPaymentId") != p["order_id"] or abs(float(st["amount"]["total"]) - p["amount_gel"]) > 0.005:
-        log("callback_rejected", {"payment_id": pay_id, "reason": "CALLBACK_STATUS_MISMATCH", "rail": st})
-        return {"ok": False, "reason": "CALLBACK_STATUS_MISMATCH"}
-    old = p["status"]
-    p["status"] = st["status"]
-    p["resultCode"] = st.get("resultCode")
-    p["refunded_gel"] = st.get("refunded_gel", p.get("refunded_gel", 0))
-    if old != p["status"]:
-        if p["status"] == "Succeeded":
-            log("payment_succeeded", {"payment_id": pay_id, "order_id": p["order_id"], "amount_gel": p["amount_gel"],
-                                      "payee_iban": p["payee_iban"], "verified_via": via})
-            await shop_call(p["shop_id"], "confirm_payment", {"order_id": p["order_id"], "payment_id": pay_id, "status": "PAID"})
-        elif p["status"] == "Failed":
-            log("payment_failed", {"payment_id": pay_id, "order_id": p["order_id"], "reason": p["resultCode"], "verified_via": via})
-        broadcast("state", {})
-    p["event"].set()
-    return {"ok": True, "status": p["status"]}
+    try:
+        receipt = await RAILS[p["rail"]].status(pay_id)
+    except RailError as e:
+        log("rail_status_failed", {"payment_id": pay_id, "rail": p["rail"], "error": f"{e.code}: {e}", "via": via})
+        return {"ok": False, "reason": e.code}
+    return await settle(pay_id, receipt, via)
+
+
+async def wait_until(pay_id: str, done, timeout: float = SETTLE_WAIT_S) -> dict:
+    """Watch one payment until done(record) is true, it is flagged, or the time is up. A callback wakes
+    this at once; without one the rail is asked every POLL_EVERY_S seconds (a lost callback changes nothing)."""
+    p = PAYMENTS[pay_id]
+    deadline = time.time() + timeout
+    while not done(p) and not p.get("flag"):
+        left = deadline - time.time()
+        if left <= 0:
+            break
+        p["event"].clear()
+        try:
+            await asyncio.wait_for(p["event"].wait(), min(left, POLL_EVERY_S))
+        except asyncio.TimeoutError:
+            await refresh_from_rail(pay_id, via="poll")
+    return p
+
+
+async def capture_hold(p: dict, amount_tetri: int):
+    """Take a held amount after the shopper approved (TBC: /completion)."""
+    p["capture_tetri"] = amount_tetri
+    try:
+        receipt = await RAILS[p["rail"]].capture(p["payId"], amount_tetri)
+    except RailError as e:
+        if e.sent and e.code != "RAIL_REJECTED":
+            flag_payment(p, "CAPTURE_UNRESOLVED", f"{e.code}: {e}", via="capture")
+        else:
+            log("capture_failed", {"payment_id": p["payId"], "rail": p["rail"], "error": str(e), "response": e.body})
+        return
+    await settle(p["payId"], receipt, via="capture")
+    await wait_until(p["payId"], lambda x: x["status"] != rb.AUTHORIZED)
+
+
+async def release_hold(p: dict, why: str):
+    """Give a held amount back without capturing anything (TBC: /cancel before completion)."""
+    log("hold_release_requested", {"payment_id": p["payId"], "rail": p["rail"], "why": why})
+    try:
+        receipt = await RAILS[p["rail"]].cancel(p["payId"])
+    except RailError as e:
+        if e.sent and e.code != "RAIL_REJECTED":
+            flag_payment(p, "RELEASE_UNRESOLVED", f"{e.code}: {e}", via="release")
+        else:
+            log("release_failed", {"payment_id": p["payId"], "rail": p["rail"], "error": str(e), "response": e.body})
+        return
+    await settle(p["payId"], receipt, via="release")
+    await wait_until(p["payId"], lambda x: x["status"] != rb.AUTHORIZED)
+
+
+def ensure_sweeper():
+    if BACKGROUND["sweeper"] is None or BACKGROUND["sweeper"].done():
+        BACKGROUND["sweeper"] = asyncio.get_running_loop().create_task(sweeper())
+
+
+async def sweeper():
+    """Ask the rail again about payments that are still pending: a lost callback, or a payer who has not
+    finished yet. It only reads the rail and settles; it never repeats a payment. After SWEEP_MAX_TRIES
+    the payment is flagged for a human instead of being asked about for ever."""
+    while True:
+        await asyncio.sleep(SWEEP_EVERY_S)
+        for p in list(PAYMENTS.values()):
+            if p["status"] != rb.PENDING or p.get("stuck"):
+                continue
+            if time.time() - p["created_at"] < SETTLE_WAIT_S + POLL_EVERY_S:
+                continue                # still watched by its own pay call
+            p["sweeps"] += 1
+            if p["sweeps"] > SWEEP_MAX_TRIES:
+                p["stuck"] = True
+                flag_payment(p, "STUCK_PENDING", f"still {p['raw_status']} after {p['sweeps'] - 1} checks", via="sweep")
+                continue
+            try:
+                await refresh_from_rail(p["payId"], via="sweep")
+            except Exception as e:      # one bad payment must not stop the sweep
+                log("sweep_error", {"payment_id": p["payId"], "error": f"{type(e).__name__}: {e}"})
 
 
 # ------------------------------------------------------- HTTP endpoints ---
 
 @mcp.custom_route("/callbacks/tpay", methods=["POST"])
 async def tpay_callback(request: Request):
+    """A callback is only a wake-up ping. Its body says which payment to ask the rail about, nothing more."""
     raw = await request.body()
-    ts = request.headers.get("X-TPay-Timestamp", "0")
-    sig = request.headers.get("X-TPay-Signature")
-    if not verify_hmac(CALLBACK_KEY, ts.encode() + b"." + raw, sig):
-        log("callback_rejected", {"reason": "CALLBACK_BAD_SIGNATURE", "body": raw.decode(errors="replace")[:200]})
-        return JSONResponse({"error": "CALLBACK_INVALID", "reason": "bad signature"}, status_code=401)
-    if abs(time.time() - int(ts)) > CALLBACK_MAX_AGE_S:
-        log("callback_rejected", {"reason": "CALLBACK_EXPIRED"})
-        return JSONResponse({"error": "CALLBACK_INVALID", "reason": "too old"}, status_code=401)
-    pay_id = json.loads(raw).get("PaymentId")
-    log("callback_received", {"payment_id": pay_id, "signature": "valid"})
-    res = await refresh_from_rail(pay_id, via="callback+requery")
-    return JSONResponse(res, status_code=200 if res["ok"] else 400)
+    if getattr(RAILS["tbc"], "mode", None) == "mock":
+        ts = request.headers.get("X-TPay-Timestamp", "0")
+        sig = request.headers.get("X-TPay-Signature")
+        if not verify_hmac(CALLBACK_KEY, ts.encode() + b"." + raw, sig):
+            log("callback_rejected", {"reason": "CALLBACK_BAD_SIGNATURE", "body": raw.decode(errors="replace")[:200]})
+            return JSONResponse({"error": "CALLBACK_INVALID", "reason": "bad signature"}, status_code=401)
+        if not ts.isdigit() or abs(time.time() - int(ts)) > CALLBACK_MAX_AGE_S:
+            log("callback_rejected", {"reason": "CALLBACK_EXPIRED"})
+            return JSONResponse({"error": "CALLBACK_INVALID", "reason": "too old"}, status_code=401)
+        signature = "valid"
+    else:
+        signature = "none (TBC callbacks are unsigned; the status is fetched from TBC)"
+    try:
+        pay_id = json.loads(raw).get("PaymentId")
+    except (ValueError, AttributeError):
+        pay_id = None
+    p = PAYMENTS.get(pay_id) if isinstance(pay_id, str) else None
+    if not p or p["rail"] != "tbc":
+        return JSONResponse({"error": "NOT_FOUND"}, status_code=404)
+    log("callback_received", {"payment_id": pay_id, "signature": signature})
+    await refresh_from_rail(pay_id, via="callback+requery")
+    return JSONResponse({"received": True})     # the same answer whatever the rail said; a flag is our problem, not TBC's
 
 
 @mcp.custom_route("/", methods=["GET"])
@@ -540,6 +789,8 @@ async def api_state(request: Request):
     mid = STATE["active_mandate"]
     return JSONResponse(json.loads(json.dumps({
         "firewall_on": STATE["firewall_on"],
+        "rail": STATE["rail"],
+        "rails": {name: rail.info() for name, rail in RAILS.items()},
         "active_mandate": MANDATES.get(mid) if mid else None,
         "spent_gel": mandate_spent(mid) if mid else 0,
         "orders": list(ORDERS.values()),
@@ -604,8 +855,10 @@ async def api_audit_clear(request: Request):
 async def api_decline_next(request: Request):
     if (denied := unauthorised(request)):
         return denied
+    if getattr(RAILS["tbc"], "mode", None) != "mock":
+        return JSONResponse({"error": "MOCK_ONLY", "message": "Only the TPay mock can be told to decline."}, status_code=409)
     async with httpx.AsyncClient(timeout=5) as c:
-        r = await c.post(f"{RAIL_URL}/admin/decline-next")
+        r = await c.post(f"{TBC_MOCK_URL}/admin/decline-next")
     log("redteam", {"action": "decline_next_payment"})
     return JSONResponse(r.json())
 
@@ -652,6 +905,90 @@ async def api_overlimit_pay(request: Request):
     return JSONResponse(json.loads(json.dumps(res, default=str)))
 
 
+@mcp.custom_route("/api/rails/select", methods=["POST"])
+async def api_rail_select(request: Request):
+    """Choose the rail for NEW payments. An existing payment always stays on the rail it was created on."""
+    if (denied := unauthorised(request)):
+        return denied
+    name = str((await request.json()).get("rail", "")).lower()
+    rail = RAILS.get(name)
+    if not rail:
+        return JSONResponse({"error": "UNKNOWN_RAIL", "rails": list(RAILS)}, status_code=400)
+    ok, reason = rail.available()
+    if not ok:
+        return JSONResponse({"error": "RAIL_UNAVAILABLE", "reason": reason}, status_code=409)
+    STATE["rail"] = name
+    log("rail_selected", {"rail": name})
+    broadcast("state", {})
+    return JSONResponse({"rail": name})
+
+
+@mcp.custom_route("/api/rails/test", methods=["POST"])
+async def api_rail_test(request: Request):
+    """Connectivity check for a rail (TBC: gets an access token; Solana: asks the RPC node for its version)."""
+    if (denied := unauthorised(request)):
+        return denied
+    name = str((await request.json()).get("rail", "")).lower()
+    rail = RAILS.get(name)
+    if not rail:
+        return JSONResponse({"error": "UNKNOWN_RAIL"}, status_code=400)
+    try:
+        res = await rail.test_connection()
+    except RailError as e:
+        res = {"ok": False, "error": f"{e.code}: {e}"}
+    log("rail_tested", {"rail": name, "ok": bool(res.get("ok"))})
+    return JSONResponse(res)
+
+
+@mcp.custom_route("/api/solana", methods=["GET"])
+async def api_solana(request: Request):
+    """Read-only view of the Solana devnet rail: balance, the firewall's spending cap, recent transfers."""
+    try:
+        return JSONResponse(await RAILS["solana"].overview())
+    except (RailError, AttributeError) as e:
+        return JSONResponse({"ready": False, "error": str(e) or "Solana rail is unavailable"})
+
+
+async def _solana_action(request: Request, audit_type: str, run) -> JSONResponse:
+    if (denied := unauthorised(request)):
+        return denied
+    try:
+        body = await request.json()
+    except ValueError:
+        body = {}
+    try:
+        res = await run(RAILS["solana"], body)
+    except (RailError, AttributeError, ValueError) as e:
+        return JSONResponse({"ok": False, "error": str(e) or "Solana rail is unavailable"}, status_code=400)
+    log(audit_type, res)
+    broadcast("state", {})
+    return JSONResponse({"ok": True, **res})
+
+
+@mcp.custom_route("/api/solana/approve", methods=["POST"])
+async def api_solana_approve(request: Request):
+    """The shopper (token owner) sets how much GELT the firewall may spend. On-chain: SPL approve."""
+    async def run(rail, body):
+        amount = to_tetri(body.get("amount_gelt"))
+        if not 0 < amount <= 500_000:
+            raise ValueError("the cap must be between 0 and 5000 GELT")
+        return await rail.approve(amount)
+    return await _solana_action(request, "solana_allowance_set", run)
+
+
+@mcp.custom_route("/api/solana/revoke", methods=["POST"])
+async def api_solana_revoke(request: Request):
+    """The shopper takes the spending permission back. On-chain: SPL revoke."""
+    return await _solana_action(request, "solana_allowance_revoked", lambda rail, body: rail.revoke())
+
+
+@mcp.custom_route("/api/solana/overspend", methods=["POST"])
+async def api_solana_overspend(request: Request):
+    """Demo: the firewall's own key tries to move more than the shopper's cap. The token program refuses it
+    on-chain, so even a compromised firewall cannot spend past the cap."""
+    return await _solana_action(request, "solana_overspend_attempt", lambda rail, body: rail.overspend())
+
+
 @mcp.custom_route("/api/chat", methods=["POST"])
 async def api_chat(request: Request):
     """Same-origin proxy so the dashboard can talk to the agent without CORS or a second domain."""
@@ -687,16 +1024,17 @@ async def api_reset(request: Request):
     for a in list(APPROVALS.values()):
         if not a["future"].done():
             a["future"].set_result(False)
-    for d in (MANDATES, CART_MANDATES, ORDERS, LISTED, PAYMENTS):
+    for d in (MANDATES, CART_MANDATES, ORDERS, LISTED, PAYMENTS, ORDER_LOCKS):
         d.clear()
     inbound.tainted.clear()
-    STATE.update({"firewall_on": True, "active_mandate": None})
+    STATE.update({"firewall_on": True, "active_mandate": None})   # the chosen rail stays
     rail = {}
-    try:
-        async with httpx.AsyncClient(timeout=5) as c:
-            rail = (await c.post(f"{RAIL_URL}/admin/reset")).json()
-    except httpx.HTTPError as e:
-        rail = {"error": str(e)}
+    if getattr(RAILS["tbc"], "mode", None) == "mock":
+        try:
+            async with httpx.AsyncClient(timeout=5) as c:
+                rail = (await c.post(f"{TBC_MOCK_URL}/admin/reset")).json()
+        except httpx.HTTPError as e:
+            rail = {"error": str(e)}
     log("demo_reset", {"rail": rail})
     broadcast("reset", {})
     broadcast("state", {})
@@ -721,7 +1059,11 @@ class BasicAuthMiddleware(BaseHTTPMiddleware):
 
 if __name__ == "__main__":
     import uvicorn
-    log("service_started", {"service": "mtsveli", "firewall_on": STATE["firewall_on"], "host": HOST, "port": PORT})
+    log("service_started", {"service": "mtsveli", "firewall_on": STATE["firewall_on"], "host": HOST, "port": PORT,
+                            "rail": STATE["rail"], "rails": {n: r.info() for n, r in RAILS.items()}})
+    for _name, _rail in RAILS.items():
+        _ok, _why = _rail.available()
+        print(f"[mtsveli] rail {_name}: {'ready' if _ok else 'unavailable: ' + _why}", flush=True)
     app = mcp.streamable_http_app()
     if DASHBOARD_PASSWORD:
         app.add_middleware(BasicAuthMiddleware)

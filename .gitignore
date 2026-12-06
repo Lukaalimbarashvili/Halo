@@ -4,3 +4,4 @@ secrets/
 logs/
 *.db
 __pycache__/
+.solana/

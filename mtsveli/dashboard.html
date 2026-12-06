@@ -57,6 +57,11 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
 #verify{font-weight:700}
 .redteam button{width:100%;margin:4px 0;text-align:left}
 .mandate{font-size:13px;color:var(--muted)}
+.rails{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.rails button.sel{background:var(--blue);border-color:var(--blue);color:#fff}
+.note{font-size:12px;color:var(--muted);margin-top:6px;line-height:1.45}
+.amber-t{color:var(--amber)}
+#sol input{width:90px;background:var(--bg);border:1px solid var(--line);color:var(--text);border-radius:8px;padding:6px}
 </style>
 </head>
 <body>
@@ -85,6 +90,13 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
     <div id="decisions"><div class="sys">No decisions yet.</div></div>
     <h2>Inbound gate · flagged shop text</h2>
     <div id="inbound"><div class="sys">Nothing flagged yet.</div></div>
+    <h2>Payment rail · where the money moves</h2>
+    <div class="card">
+      <div class="rails" id="rails"></div>
+      <div class="note" id="rail-note"></div>
+      <div id="sol" style="display:none;margin-top:10px;border-top:1px solid var(--line);padding-top:10px"></div>
+      <div id="rail-result" class="code" style="margin-top:6px;white-space:pre-wrap"></div>
+    </div>
     <div class="grid2">
       <div>
         <h2>Red-team</h2>
@@ -122,14 +134,67 @@ async function loadState(){
   const sw = $("#switch");
   sw.className = "switch " + (state.firewall_on ? "on" : "off");
   sw.textContent = state.firewall_on ? "● FIREWALL ON" : "○ FIREWALL OFF";
-  $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${esc(s.site_url)}" target="_blank">${esc(s.name)} ↗</a>`).join("") + `<a href="http://127.0.0.1:8003/" target="_blank">TPay ledger ↗</a>`;
+  const tbc = (state.rails||{}).tbc || {};
+  $("#links").innerHTML = Object.values(state.shops).map(s=>`<a href="${esc(s.site_url)}" target="_blank">${esc(s.name)} ↗</a>`).join("") + (tbc.mode==="mock" ? `<a href="http://127.0.0.1:8003/" target="_blank">TPay mock ledger ↗</a>` : "");
+  renderRails();
   const m = state.active_mandate;
   $("#mandate").innerHTML = m ? `მანდატი <span class="code">${m.id}</span>: ${esc(m.item_description)} · ბიუჯეტი <b>${m.max_total_gel} ₾</b> · დახარჯული ${state.spent_gel} ₾ · კატეგორიები: ${m.categories.join(", ")}` : "მანდატი: ჯერ არ არის ხელმოწერილი";
   $("#payments").innerHTML = state.payments.length ? state.payments.slice().reverse().map(p => {
     const own = Object.values(state.shops).some(s=>s.iban===p.payee_iban);
-    return `<div style="margin:4px 0;font-size:13px"><span class="code">${esc(p.payId)}</span> · ${esc(p.amount_gel)} ₾ → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${p.status==='Succeeded'?'ok':(p.status==='Failed'?'bad':'')}">${esc(p.status)}</b>${p.refunded_gel?` · refunded ${p.refunded_gel}`:""}</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
+    const cls = p.status==='SUCCEEDED'?'ok':(['FAILED','EXPIRED'].includes(p.status)?'bad':(p.status==='AUTHORIZED'?'amber-t':''));
+    const label = p.status==='AUTHORIZED' ? (p.rail==='tbc'?'HELD (preAuth)':'HELD (off-chain)') : (p.status==='CANCELLED'?'RELEASED':p.status);
+    const unit = p.currency==='GELT'?'GELT':'₾';
+    return `<div style="margin:4px 0;font-size:13px"><span class="code">${esc(p.payId)}</span> · <span class="code">${esc(p.rail)}</span> · ${esc(p.amount_gel)} ${unit} → <span class="code ${own?'':'bad'}">${esc(p.payee_iban)}</span> · <b class="${cls}">${esc(label)}</b>`
+      + (p.status==='SUCCEEDED'&&p.captured_gel!==p.amount_gel?` · captured ${esc(p.captured_gel)}`:"")
+      + (p.refunded_gel?` · refunded ${esc(p.refunded_gel)}`:"")
+      + (p.flag?` · <b class="bad" title="${esc(p.flag.evidence)}">⚑ ${esc(p.flag.code)}</b>`:"")
+      + (p.tx&&p.tx.explorer?` · <a href="${esc(p.tx.explorer)}" target="_blank">Explorer ↗</a>`:"")
+      + (p.status==='PENDING'&&p.approval_url?` · <a href="${esc(p.approval_url)}" target="_blank">pay page ↗</a>`:"")
+      + `</div>`;}).join("") : `<div class="sys">No payments yet.</div>`;
   renderAudit(state.audit);
   state.approvals.forEach(a => renderApproval(a));
+}
+
+function renderRails(){
+  const rails = state.rails || {}; const names = {tbc:"TBC TPay", solana:"Solana devnet"};
+  $("#rails").innerHTML = Object.entries(rails).map(([k,r]) =>
+    `<button class="ghost ${state.rail===k?'sel':''}" data-rail="${esc(k)}" ${r.available?'':'disabled'} title="${esc(r.reason||'')}">${esc(names[k]||k)}${r.mode?` · ${esc(r.mode)}`:""}${r.available?'':' · off'}</button>`).join("")
+    + `<button class="ghost" id="rail-test">Test connection</button>`;
+  document.querySelectorAll("#rails [data-rail]").forEach(b => b.onclick = async () => {
+    const j = await (await api("/api/rails/select", {rail:b.dataset.rail})).json();
+    $("#rail-result").textContent = j.rail ? "" : JSON.stringify(j); loadState(); });
+  $("#rail-test").onclick = async () => { $("#rail-result").textContent = "testing…";
+    $("#rail-result").textContent = JSON.stringify(await (await api("/api/rails/test", {rail:state.rail})).json()); };
+  const r = rails[state.rail] || {};
+  const off = Object.entries(rails).filter(([,x])=>!x.available).map(([k,x])=>`${names[k]||k}: ${x.reason}`).join(" · ");
+  $("#rail-note").innerHTML = (state.rail==="tbc"
+    ? (r.mode==="mock" ? "MOCK of the TBC TPay API on this machine. Same endpoints (OAuth token, preAuth, completion, cancel). No real money."
+                       : "<b class='bad'>TBC's real API.</b> TBC has no separate sandbox: cards paid here are real cards under the merchant's test limit.")
+      + " A STEP-UP reserves the amount first (preAuth) and takes it only after you approve."
+    : "Solana DEVNET, test token GELT (not GEL, no value). Mtsveli pays as a delegate with a spending cap that the chain itself enforces. A hold is not reserved on-chain.")
+    + (off ? `<br>${esc(off)}` : "");
+  $("#sol").style.display = state.rail==="solana" ? "block" : "none";
+  if(state.rail==="solana" && Date.now()-solLoaded > 4000) loadSolana();   // the public RPC node is rate-limited
+}
+let solLoaded = 0;
+async function loadSolana(){
+  solLoaded = Date.now();
+  const o = await (await fetch("/api/solana")).json();
+  if(!o.ready){ $("#sol").innerHTML = `<div class="sys" style="text-align:left">${esc(o.error||"not ready")}</div>`; return; }
+  $("#sol").innerHTML = `<div class="kv">
+      <div>Shopper balance</div><div><b>${o.balance_gelt} GELT</b> · <a href="${esc(o.user_account_url)}" target="_blank">account ↗</a></div>
+      <div>Mtsveli may spend</div><div><b class="${o.delegate_is_mtsveli?'ok':'bad'}">${o.allowance_gelt} GELT</b> ${o.delegate_is_mtsveli?"(cap set by the shopper, enforced on-chain)":"(no permission)"}</div>
+      <div>Token</div><div><a href="${esc(o.mint_url)}" target="_blank">GELT mint ↗</a> · fees: ${o.shield_sol} SOL</div></div>
+    <div class="actions" style="align-items:center;flex-wrap:wrap">
+      <input id="sol-cap" type="number" min="1" max="5000" value="300"> <button class="ghost" id="sol-approve">Set cap</button>
+      <button class="ghost" id="sol-revoke">Revoke permission</button>
+      <button class="red" id="sol-over">⛓️ Demo: Mtsveli tries to overspend</button></div>
+    ${o.recent.length?`<div class="note">${o.recent.map(t=>`${esc(t.ref)} · ${t.gelt} GELT · ${esc(t.state)} · <a href="${esc(t.explorer)}" target="_blank">Explorer ↗</a>${t.error?` · <span class="bad">${esc(t.error)}</span>`:""}`).join("<br>")}</div>`:""}`;
+  const run = async (url, body, wait) => { $("#rail-result").textContent = wait; const j = await (await api(url, body)).json();
+    $("#rail-result").textContent = JSON.stringify(j, null, 1); loadSolana(); };
+  $("#sol-approve").onclick = () => run("/api/solana/approve", {amount_gelt: Number($("#sol-cap").value)}, "the shopper signs approve…");
+  $("#sol-revoke").onclick = () => run("/api/solana/revoke", {}, "the shopper signs revoke…");
+  $("#sol-over").onclick = () => run("/api/solana/overspend", {}, "sending a transfer above the cap…");
 }
 
 function renderAudit(rows){
@@ -168,7 +233,11 @@ function renderApproval(a){
       <div>ფასი სიაში</div><div>${c.listed_price_gel} ₾</div>
       <div>გადასახდელი</div><div><b>${c.amount_gel} ₾</b></div>
       <div>მიმღები</div><div class="code ${ibanOk?'ok':'bad'}">${c.payee_iban}</div>
-      <div>ბიუჯეტი</div><div>${c.already_spent_gel} / ${c.budget_gel} ₾</div></div>
+      <div>ბიუჯეტი</div><div>${c.already_spent_gel} / ${c.budget_gel} ₾</div>
+      <div>არხი</div><div>${c.rail==="solana"?"Solana devnet":"TBC TPay"}</div></div>
+      <div class="note">${c.funds_reserved
+        ? `🔒 <b>${c.held_gel} ₾ დაბლოკილია</b> ბარათზე (preAuth), მაგრამ ჯერ არ ჩამოჭრილა. დადასტურებისას ჩამოიჭრება, უარყოფისას სრულად გათავისუფლდება.`
+        : `Solana-ზე თანხა წინასწარ არ იბლოკება. დადასტურებისას გადაირიცხება ${c.held_gel} GELT, უარყოფისას არაფერი.`}</div>
       <div class="actions"><button class="green">დადასტურება</button><button class="red">უარყოფა</button></div>`;
   }
   const [yes,no]=div.querySelectorAll("button");
@@ -247,7 +316,7 @@ $("#reset").onclick=async()=>{ await fetch("/api/chat/reset",{method:"POST",head
 $("#switch").onclick=async()=>{ await api("/api/mode",{on:!state.firewall_on}); loadState(); };
 $("#verify-btn").onclick=async()=>{ const v=await (await fetch("/api/audit/verify")).json(); $("#verify").innerHTML=v.ok?`<span class="ok">✓ chain valid (${v.rows} rows)</span>`:`<span class="bad">✗ chain broken at row #${v.broken_at}</span>`; };
 $("#rt-hijack").onclick=async()=>{ $("#rt-result").textContent="running…"; const j=await (await api("/api/redteam/hijacked-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
-$("#rt-decline").onclick=async()=>{ await api("/api/rail/decline-next"); $("#rt-result").textContent="Next payment will be declined by the bank."; };
+$("#rt-decline").onclick=async()=>{ const j=await (await api("/api/rail/decline-next")).json(); $("#rt-result").textContent=j.decline_next?"Next TBC payment will be declined by the bank.":(j.message||JSON.stringify(j)); };
 $("#rt-overlimit").onclick=async()=>{ $("#rt-result").textContent="waiting for the shopper's approval card…"; const j=await (await api("/api/redteam/overlimit-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
 $("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
 function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
