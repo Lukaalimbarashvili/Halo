@@ -13,7 +13,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 from starlette.requests import Request
-from starlette.responses import HTMLResponse, JSONResponse
+from starlette.responses import HTMLResponse
 
 parser = argparse.ArgumentParser()
 parser.add_argument("--data", required=True)
@@ -147,11 +147,6 @@ async def home(request: Request):
         f'<td>{o["total_gel"]} ₾</td><td>{o["status"]}</td></tr>' for o in ORDERS.values())
     orders = f"<table><tr><th>Order</th><th>Item</th><th>Total</th><th>Status</th></tr>{rows}</table>" if rows else '<p class="muted">No orders yet.</p>'
     return HTMLResponse(PAGE.format(name=html.escape(SHOP["name"]), port=args.port, products="".join(cards), orders=orders))
-
-
-@mcp.custom_route("/products.json", methods=["GET"])
-async def products_json(request: Request):
-    return JSONResponse(DATA)
 
 
 if __name__ == "__main__":

@@ -8,7 +8,6 @@ import hmac
 import json
 import os
 import secrets
-import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -45,10 +44,3 @@ def load_key(name: str) -> str:
         os.chmod(path, 0o600)
     return path.read_text().strip()
 
-
-def new_id(prefix: str) -> str:
-    return f"{prefix}_{secrets.token_hex(5)}"
-
-
-def now() -> float:
-    return time.time()

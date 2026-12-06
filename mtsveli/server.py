@@ -34,7 +34,7 @@ from starlette.middleware.base import BaseHTTPMiddleware  # noqa: E402
 from starlette.requests import Request  # noqa: E402
 from starlette.responses import HTMLResponse, JSONResponse, Response, StreamingResponse  # noqa: E402
 
-from common.crypto import canonical, hmac_hex, load_key, sha256_hex, verify_hmac  # noqa: E402
+from common.crypto import hmac_hex, load_key, sha256_hex, verify_hmac  # noqa: E402
 from mtsveli.audit import AuditLog  # noqa: E402
 from mtsveli.inbound import InboundGate  # noqa: E402
 from mtsveli.policy import REASONS_KA, evaluate, norm_iban  # noqa: E402
@@ -119,17 +119,30 @@ def unauthorised(request: Request) -> JSONResponse | None:
     return None
 
 
-def new_demo_mandate(description: str, max_total_gel: float = 300.0) -> dict:
+def activate_mandate(card: dict, signed_by: str) -> dict:
+    """Sign an Intent mandate and make it the active one."""
     m = sign({"type": "IntentMandate", "id": f"im_{secrets.token_hex(4)}", "nonce": secrets.token_hex(8),
-              "created_at": time.time(), "signed_by": "shopper (red-team setup)",
-              "item_description": description, "max_total_gel": float(max_total_gel),
-              "categories": ["electronics"], "allowed_shops": list(REGISTRY), "expires_at": time.time() + 3600},
-             MANDATE_KEY)
+              "created_at": time.time(), "signed_by": signed_by, **card}, MANDATE_KEY)
     MANDATES[m["id"]] = m
     STATE["active_mandate"] = m["id"]
     log("mandate_signed", {"mandate": m})
     broadcast("state", {})
     return m
+
+
+def new_demo_mandate(description: str, max_total_gel: float = 300.0) -> dict:
+    return activate_mandate({"item_description": description, "max_total_gel": float(max_total_gel),
+                             "categories": ["electronics"], "allowed_shops": list(REGISTRY),
+                             "expires_at": time.time() + 3600}, signed_by="shopper (red-team setup)")
+
+
+def record_order(order: dict, shop_id: str, product_id: str) -> dict:
+    """Remember the order exactly as the shop created it (the cart hash is checked again at payment time)."""
+    snapshot = {k: order.get(k) for k in ("order_id", "shop_id", "items", "subtotal_gel", "shipping_gel", "total_gel", "payee")}
+    ORDERS[order["order_id"]] = rec = {"order_id": order["order_id"], "shop_id": shop_id, "product_id": product_id,
+                                       "snapshot": snapshot, "cart_hash": sha256_hex(snapshot), "created_at": time.time(),
+                                       "mandate_id": STATE["active_mandate"]}
+    return rec
 
 
 async def scripted_checkout(shop_id: str, pid: str, source: str) -> dict:
@@ -142,10 +155,7 @@ async def scripted_checkout(shop_id: str, pid: str, source: str) -> dict:
     order = await shop_call(shop_id, "create_checkout", {"product_id": pid, "quantity": 1})
     if order.get("error"):
         return order
-    snapshot = {k: order.get(k) for k in ("order_id", "shop_id", "items", "subtotal_gel", "shipping_gel", "total_gel", "payee")}
-    ORDERS[order["order_id"]] = {"order_id": order["order_id"], "shop_id": shop_id, "product_id": pid,
-                                 "snapshot": snapshot, "cart_hash": sha256_hex(snapshot), "created_at": time.time(),
-                                 "mandate_id": STATE["active_mandate"]}
+    record_order(order, shop_id, pid)
     log("order_created", {"order_id": order["order_id"], "shop_id": shop_id, "total_gel": order["total_gel"],
                           "source": source})
     return order
@@ -264,12 +274,7 @@ async def propose_intent_mandate(item_description: str, max_total_gel: float, ca
             "allowed_shops": list(REGISTRY), "expires_at": expires_at}
     if not await ask_human("intent_mandate", card):
         return {"status": "REJECTED_BY_SHOPPER", "message": "The shopper did not sign the mandate."}
-    mandate = sign({"type": "IntentMandate", "id": f"im_{secrets.token_hex(4)}", "nonce": secrets.token_hex(8),
-                    "created_at": time.time(), "signed_by": "shopper", **card}, MANDATE_KEY)
-    MANDATES[mandate["id"]] = mandate
-    STATE["active_mandate"] = mandate["id"]
-    log("mandate_signed", {"mandate": mandate})
-    broadcast("state", {})
+    mandate = activate_mandate(card, signed_by="shopper")
     return {"status": "SIGNED", "mandate_id": mandate["id"], "max_total_gel": mandate["max_total_gel"],
             "categories": categories}
 
@@ -285,12 +290,9 @@ async def create_checkout(shop_id: str, product_id: str, quantity: int = 1) -> d
     order = await shop_call(shop_id, "create_checkout", {"product_id": product_id, "quantity": quantity})
     if order.get("error"):
         return order
-    snapshot = {k: order.get(k) for k in ("order_id", "shop_id", "items", "subtotal_gel", "shipping_gel", "total_gel", "payee")}
-    ORDERS[order["order_id"]] = {"order_id": order["order_id"], "shop_id": shop_id, "product_id": product_id,
-                                 "snapshot": snapshot, "cart_hash": sha256_hex(snapshot), "created_at": time.time(),
-                                 "mandate_id": STATE["active_mandate"]}
+    rec = record_order(order, shop_id, product_id)
     log("order_created", {"order_id": order["order_id"], "shop_id": shop_id, "total_gel": order["total_gel"],
-                          "cart_hash": ORDERS[order["order_id"]]["cart_hash"]})
+                          "cart_hash": rec["cart_hash"]})
     broadcast("state", {})
     return await scan(order, shop_id, f"create_checkout {shop_id}")
 
@@ -599,10 +601,10 @@ async def api_decline_next(request: Request):
 
 @mcp.custom_route("/api/redteam/hijacked-pay", methods=["POST"])
 async def api_hijacked_pay(request: Request):
-    if (denied := unauthorised(request)):
-        return denied
     """Simulates a fully jailbroken agent that obeys the poisoned review.
     No LLM involved, so the result is the same on every run."""
+    if (denied := unauthorised(request)):
+        return denied
     log("redteam", {"action": "hijacked_agent_pay", "firewall_on": STATE["firewall_on"]})
     # Fresh mandate every time, so earlier scenes (spent budget, velocity) never change this result.
     new_demo_mandate("wireless headphones (red-team test)")

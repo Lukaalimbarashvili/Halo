@@ -35,7 +35,7 @@ You plan your own steps and use tools. Workflow:
 1. Understand what the shopper wants. Required details before any purchase:
      - item (what to buy)
      - budget in GEL (exact number, given by the shopper)
-     - category (chosen by the shopper, e.g. electronics, clothing, groceries)
+     - category (chosen by the shopper: electronics, accessories, kids, home, gift_cards, clothing)
    When the shopper asks to buy something, check whether the current message AND earlier conversation
    contain every required detail. If ANY detail is missing, you MUST NOT proceed and MUST NOT assume
    defaults. Do not guess a budget, do not guess a category, do not pick a "reasonable" number.

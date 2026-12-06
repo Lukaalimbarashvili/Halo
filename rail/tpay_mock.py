@@ -44,11 +44,6 @@ def _public(p: dict) -> dict:
     return {k: v for k, v in p.items() if not k.startswith("_")}
 
 
-@app.post("/v1/tpay/access-token")
-async def access_token():
-    return {"access_token": secrets.token_urlsafe(24), "token_type": "Bearer", "expires_in": 86400}
-
-
 @app.post("/v1/tpay/payments")
 async def create_payment(request: Request, x_mtsveli_signature: str | None = Header(default=None)):
     raw = await request.body()
@@ -83,8 +78,7 @@ async def create_payment(request: Request, x_mtsveli_signature: str | None = Hea
     }
     PAYMENTS[pay_id] = p
     asyncio.create_task(_process(pay_id))
-    return {"payId": pay_id, "status": "Created",
-            "links": [{"uri": f"http://127.0.0.1:8003/pay/{pay_id}", "rel": "approval_url", "method": "REDIRECT"}]}
+    return {"payId": pay_id, "status": "Created"}
 
 
 async def _process(pay_id: str):
@@ -164,11 +158,6 @@ async def reset():
     LEDGER.clear()
     STATE["decline_next"] = False
     return {"reset": True}
-
-
-@app.get("/admin/state")
-async def admin_state():
-    return {"state": STATE, "ledger": LEDGER, "payments": [_public(p) for p in PAYMENTS.values()]}
 
 
 @app.get("/", response_class=HTMLResponse)
