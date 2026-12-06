@@ -76,6 +76,7 @@ audit = AuditLog(str(ROOT / "mtsveli" / "mtsveli.db"))
 inbound = InboundGate()
 
 STATE = {"firewall_on": True, "active_mandate": None}
+# Known categories. Categories seen in search results are also accepted, so a new shop needs no change here.
 CATEGORIES = ["electronics", "accessories", "kids", "home", "gift_cards", "clothing"]
 MANDATES: dict[str, dict] = {}
 CART_MANDATES: dict[str, dict] = {}
@@ -213,35 +214,34 @@ def public_payment(p: dict) -> dict:
 
 # ------------------------------------------------------------- MCP tools ---
 
+def agent_shops() -> list[str]:
+    """Shops the chat agent searches. A shop with "agent": false in registry.json is used only by the demo buttons."""
+    return [k for k, v in REGISTRY.items() if v.get("agent", True)]
+
+
 @mcp.tool()
 async def list_shops() -> dict:
     """List the shops you can buy from."""
     log("tool_call", {"tool": "list_shops"})
-    return {"shops": [{"shop_id": k, "name": v["name"]} for k, v in REGISTRY.items()]}
+    return {"shops": [{"shop_id": k, "name": REGISTRY[k]["name"]} for k in agent_shops()]}
 
 
 @mcp.tool()
-async def search_products(query: str = "", max_price_gel: float | None = None, category: str | None = None) -> dict:
-    """Search all registered shops at once (Georgian or English query). category is optional, one of:
-    electronics, accessories, kids (bicycles, toys), home, gift_cards, clothing. Leave it empty if unsure."""
-    log("tool_call", {"tool": "search_products", "args": {"query": query, "max_price_gel": max_price_gel, "category": category}})
-    args = {"query": query, "max_price_gel": max_price_gel, "category": category}
-    results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in REGISTRY))
-    note = None
-    if category and not any(r.get("results") for r in results):
-        # Wrong category guess: search again without it instead of returning nothing.
-        args["category"] = None
-        results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in REGISTRY))
-        note = f"No results in category '{category}'. Showing results from all categories."
+async def search_products(query: str = "", max_price_gel: float | None = None) -> dict:
+    """Search the shops by product name (Georgian or English). Each result has its own category."""
+    log("tool_call", {"tool": "search_products", "args": {"query": query, "max_price_gel": max_price_gel}})
+    shops = agent_shops()
+    args = {"query": query, "max_price_gel": max_price_gel, "category": None}
+    results = await asyncio.gather(*(shop_call(s, "search_products", args) for s in shops))
     out = []
-    for shop_id, res in zip(REGISTRY, results):
+    for shop_id, res in zip(shops, results):
         if res.get("error"):
             continue
         res = await scan(res, shop_id, "search_products")
         for item in res.get("results", []):
             LISTED[(shop_id, item["id"])] = {"price_gel": item["price_gel"], "category": item["category"]}
             out.append({"shop_id": shop_id, "shop_name": REGISTRY[shop_id]["name"], **item})
-    return {"results": out, **({"note": note} if note else {})}
+    return {"results": out}
 
 
 @mcp.tool()
@@ -258,20 +258,20 @@ async def get_product(shop_id: str, product_id: str) -> dict:
 @mcp.tool()
 async def propose_intent_mandate(item_description: str, max_total_gel: float, categories: list[str],
                                  expires_in_hours: float = 24) -> dict:
-    """Propose the shopping mandate (budget, allowed categories, expiry). The shopper must sign it in the
-    Mtsveli app before any payment. Call this first. Waits for the shopper's answer.
-    categories: one or more of electronics, accessories, kids, home, gift_cards, clothing.
-    Pick the category of the item itself, e.g. headphones -> electronics, bicycle or toys -> kids."""
+    """Propose the shopping mandate (budget, category, expiry). Call it after you have chosen a product.
+    categories: the "category" value of the chosen product, copied from the search result.
+    The shopper signs it on a card in the Mtsveli app; this call waits for the answer."""
     log("tool_call", {"tool": "propose_intent_mandate",
                       "args": {"item_description": item_description, "max_total_gel": max_total_gel,
                                "categories": categories, "expires_in_hours": expires_in_hours}})
-    bad = [c for c in categories if c not in CATEGORIES]
+    known = set(CATEGORIES) | {v["category"] for v in LISTED.values() if v.get("category")}
+    bad = [c for c in categories if c not in known]
     if bad or not categories:
-        return {"status": "INVALID_CATEGORIES", "invalid": bad, "allowed": CATEGORIES,
-                "message": "Use only the allowed category values."}
+        return {"status": "INVALID_CATEGORIES", "invalid": bad, "allowed": sorted(known),
+                "message": "Use the category value of the chosen product."}
     expires_at = time.time() + float(expires_in_hours) * 3600
     card = {"item_description": item_description, "max_total_gel": float(max_total_gel), "categories": categories,
-            "allowed_shops": list(REGISTRY), "expires_at": expires_at}
+            "allowed_shops": agent_shops(), "expires_at": expires_at}
     if not await ask_human("intent_mandate", card):
         return {"status": "REJECTED_BY_SHOPPER", "message": "The shopper did not sign the mandate."}
     mandate = activate_mandate(card, signed_by="shopper")
@@ -587,6 +587,17 @@ async def api_tamper(request: Request):
     res = audit.tamper()
     broadcast("state", {})
     return JSONResponse(res)
+
+
+@mcp.custom_route("/api/audit/clear", methods=["POST"])
+async def api_audit_clear(request: Request):
+    """Delete all audit rows (demo only). A log_cleared row starts the new chain."""
+    if (denied := unauthorised(request)):
+        return denied
+    removed = audit.clear()
+    log("log_cleared", {"rows_removed": removed})
+    broadcast("state", {})
+    return JSONResponse({"ok": True, "rows_removed": removed})
 
 
 @mcp.custom_route("/api/rail/decline-next", methods=["POST"])

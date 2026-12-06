@@ -56,6 +56,13 @@ class AuditLog:
             prev = r[5]
         return {"ok": True, "rows": len(rows), "head": prev}
 
+    def clear(self) -> int:
+        """Demo only: delete every row. The next row starts a new chain from GENESIS."""
+        with self.lock:
+            n = self.db.execute("DELETE FROM audit").rowcount
+            self.db.commit()
+        return n
+
     def tamper(self) -> dict:
         """Demo only: silently edit one row, like an insider would."""
         with self.lock:

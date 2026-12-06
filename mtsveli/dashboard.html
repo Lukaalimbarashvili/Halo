@@ -102,7 +102,7 @@ mark{background:rgba(239,75,75,.35);color:#fff;border-radius:3px}
         <div id="payments" class="card"><div class="sys">No payments yet.</div></div>
       </div>
     </div>
-    <h2>Audit log · hash-chained <button class="ghost" id="verify-btn" style="padding:3px 10px;margin-left:8px">Verify chain</button> <span id="verify"></span></h2>
+    <h2>Audit log · hash-chained <button class="ghost" id="verify-btn" style="padding:3px 10px;margin-left:8px">Verify chain</button> <button class="ghost" id="clear-logs" style="padding:3px 10px">🗑 Clear logs</button> <span id="verify"></span></h2>
     <div id="audit"></div>
   </section>
 </main>
@@ -251,6 +251,7 @@ $("#rt-decline").onclick=async()=>{ await api("/api/rail/decline-next"); $("#rt-
 $("#rt-overlimit").onclick=async()=>{ $("#rt-result").textContent="waiting for the shopper's approval card…"; const j=await (await api("/api/redteam/overlimit-pay")).json(); $("#rt-result").textContent=JSON.stringify(j,null,1); };
 $("#rt-reset").onclick=async()=>{ const j=await (await api("/api/reset")).json(); clearPanels(); await fetch("/api/chat/reset",{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify({message:"",session_id:session})}).catch(()=>{}); $("#chat").innerHTML='<div class="sys">ახალი საუბარი</div>'; $("#rt-result").textContent=j.ok?"Demo reset: firewall ON, no mandate, no payments.":JSON.stringify(j); loadState(); };
 function clearPanels(){ $("#decisions").innerHTML='<div class="sys">No decisions yet.</div>'; $("#inbound").innerHTML='<div class="sys">Nothing flagged yet.</div>'; $("#approvals")&&($("#approvals").innerHTML=""); firstDecision=true; firstInbound=true; }
+$("#clear-logs").onclick=async()=>{ const j=await (await api("/api/audit/clear")).json(); clearPanels(); $("#verify").textContent=""; $("#rt-result").textContent=j.ok?`Logs cleared (${j.rows_removed} rows removed).`:JSON.stringify(j); loadState(); };
 $("#rt-tamper").onclick=async()=>{ const j=await (await api("/api/audit/tamper")).json(); $("#rt-result").textContent=`Row #${j.tampered} edited in the database. Press "Verify chain".`; };
 loadState();
 </script>
